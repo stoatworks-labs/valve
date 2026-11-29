@@ -7,6 +7,12 @@ tubes to each, like running the video signal through a guitar amplifier adding
 overdrive/saturation/distortion". Spec: `~/Projects/resolume/specs/SPEC-valve.md`.
 Logged in `~/Projects/resolume/IDEAS.md` under "In progress, started 2026-10-04".
 
+Public at github.com/stoatworks-labs/valve, released at **v0.1.0** on 2026-10-04.
+**v0.1.1** adds Arena-native presets (six, below), `HostGLState`, a constructor that
+runs no shell and the describing-function cache: see "Found for v0.1.1" in the traps.
+On macOS Resolume has only driven it through its REST API (the presets);
+v0.1.1 on Windows: WINDOWS_PENDING.
+
 ## The idea
 
 A valve's transfer curve is the valve's plate-current law meeting the circuit's
@@ -36,12 +42,18 @@ the curves; the harness measures the consequences out of the picture.
   transformer. Each is a mechanism of its own and a check of its own; see "Not
   done". Real values would also be brutal: a 12AX7 into another 12AX7 has a
   Miller pole near 40 kHz, which would smear 8 % of a PAL line per time constant
-  and take a 4.43 MHz chroma carrier out entirely.
+  and take a 4.43 MHz chroma carrier out entirely. No frame's picture depends on
+  an earlier frame's. What is kept between frames is a cache of what the settings
+  alone decide: the tables, and from v0.1.1 the describing-function buffer, drawn
+  again only when the library's uniforms (`Valve::Library`) or a table row move,
+  and after InitGL, DeInitGL or its first allocation (`vatest --cache`). Nothing
+  reads a clock or integrates per call, so Resolume's repeated draws of one instant
+  are byte-identical and no repeat guard is needed.
 - **Chroma as a subcarrier, by its describing function.** For a memoryless chain
   the fundamental of g(A cos θ) has the input's phase, so Y/C scales (U, V) and
   never rotates them. Composite looks up the mean and the fundamental of
-  f(Y + A cos θ) in a 256 × 64 table the GPU fills each frame (64 phases, cosines
-  from the CPU).
+  f(Y + A cos θ) in a 256 × 64 table the GPU draws (64 phases, cosines from the
+  CPU): every frame until v0.1.1, now only when something it reads moves.
 - **Rest Level** (added after rendering Resolume's dark demo clips): with mid-grey
   pinned to the valves' rest, a dark clip lives in cutoff and the defaults
   rendered it nearly black. A real video amplifier's black-level clamp chooses
@@ -72,8 +84,27 @@ lookup's error takes each segment's midpoint in u. `interpBound` does.)
                             CPU), Normalise.
     source/Shaders.cpp      the library (lookup, chainOut), the describing-function
                             pass, the display pass with Show Curve.
-    source/Valve.{h,cpp}    the plugin: parameters, uploads, two passes.
+    source/Valve.{h,cpp}    the plugin: parameters, uploads, two passes. `Library`
+                            is every uniform kLibrary reads, the describing pass's
+                            key, compared with memcmp (a static_assert holds it
+                            free of padding).
     source/Controls.*       0..1 host parameters to physical units.
+    source/GLState.h        `HostGLState` (v0.1.1): the fleet's, cut to what this
+                            plugin touches. Declared first in InitGL, ProcessOpenGL
+                            and DeInitGL: units 0-2 and the active unit, program,
+                            vertex array, array buffer, both framebuffers, viewport,
+                            clear colour, the unpack buffer, alignment, row length
+                            and skips put back on every return; blend, depth, cull
+                            and scissor off while the passes draw.
+    source/Diag.{h,cpp}     the log file. `diag::init()` only switches logging on;
+                            the folder (mkdir(2), never a shell), the file and the
+                            build line are made by the first line logged, InitGL's.
+    source/ArenaPresets.*   the fleet kit's installer, vendored (v0.1.1): Resolume's
+                            preset folder, once per process, only inside Arena or
+                            Avenue. `cmake/ArenaPresets.cmake` embeds the XML.
+    presets/arena.json      the six Arena presets, written by hand (no Preset
+                            control to generate them from); presets/arena/ is the
+                            XML the kit builds from it, committed.
     tools/vatest/           the harness. It restates Koren, the circuit and the
                             control laws itself and never reads them from the plugin;
                             it reads only the tables' geometry, for its bounds.
@@ -118,6 +149,58 @@ lookup's error takes each segment's midpoint in u. `interpBound` does.)
 - mutate.sh needs each target to occur exactly once: the lerp `l + t * ( r - l )`
   is in two functions, so the GLSL lookup mutant is the `2048.0` instead.
 
+### Found for v0.1.1
+
+Each was a real defect, and each has a check that fails on v0.1.0's code.
+
+- **A host's bound pixel-unpack buffer makes the effect draw nothing.** With one
+  bound, every CPU pointer handed to `glTex*Image` is an offset into the host's
+  buffer: InitGL's table allocation and every row upload failed, the
+  describing-function buffer could not be made, and nothing was drawn, silently.
+  Its row length and skips would shift the tables too. **`HostGLState`
+  (`GLState.h`) wraps InitGL, ProcessOpenGL and DeInitGL**: no unpack buffer,
+  alignment 4 and no row length or skips while drawing, the host's put back after.
+- **The rest of the host's state was left changed.** Every `ffglex::Scoped*`
+  clears its binding to 0 rather than restoring it, so a frame left no program, no
+  texture on units 0-2, unit 0 active (the host had 3) and no vertex array, and
+  binding the host's FBO for the display left its READ framebuffer at the host's
+  draw target. InitGL's quad left no vertex array or array buffer; the table upload
+  left GL_UNPACK_ALIGNMENT at 4; `PassBuffer::Clear` left the clear colour at
+  transparent black. And a host's additive blend added the describing-function
+  table to the last one (Composite moved by 0.135), its scissor clipped the
+  picture, and both faces culled drew nothing. `--glstate` dirties all of it and
+  compares state and picture: v0.1.0 failed 18 of its 20 checks.
+- **The constructor ran a shell.** `diag::init()` ran `mkdir -p '<path>'` through
+  `std::system()` on the process's first constructor: 4.0-6.0 ms, and a quote in
+  `$HOME` or `VALVE_LOG_DIR` ended the shell's quoting, so no folder and nothing
+  logged, ever. Arena 7.29 instantiates the next plugin while it deinitialises the
+  last on another thread, and deletes the SDK's prototype mid-instantiateGL behind
+  a slow constructor. Now `init()` only switches logging on and the first line
+  logged (InitGL's) makes the folder with mkdir(2), names the file and writes the
+  build line. The one thing the constructor may still do to the disk is
+  `installBundled` (the presets), only inside Arena or Avenue; its logger
+  (`presetLog`) calls `diag::init()` itself so its line is not lost. `--construct`
+  times the FIRST constructor in a child process (`--construct-probe`, internal),
+  under a plain folder and a quoted one: 12-35 µs against a 1 ms budget.
+- **The describing-function pass ran on every draw**: 64 chain evaluations on each
+  of 256 × 65 texels, as much as the rest of a Composite frame several times over,
+  and ~150 ms a draw on Apple's software renderer, for a result that only moves
+  with the settings. It is now keyed on `Library` (every uniform kLibrary reads) and
+  marked stale by a row upload, InitGL, DeInitGL and its buffer's first
+  allocation. The key is compared bit for bit with memcmp: a -0 against a +0 costs
+  one redraw, a NaN would redraw every frame, and padding would be read as
+  garbage, so a static_assert holds `Library` to its members' sizes.
+- **`GL_SAMPLES_PASSED` tells the passes apart with no test hook.** The display
+  draws W × H fragments and the tables pass 256 × 65, so one sample query round
+  ProcessOpenGL says whether the pass ran. `--cache` counts it; nothing in the
+  plugin knows it is being watched.
+- **Apple's software renderer drifts one float ulp over a session.** It shades a
+  15 × 9 px block at the origin, colour only, up to 5.96e-8 differently in a
+  long-lived session than in a fresh one at the same settings, with the cache or
+  without it (the pre-cache plugin gave the same 11 steps at the same value). So
+  `--cache` allows one ulp of 1.0 there, and only there; a stale table is 1e-2 or
+  more (its two trial mutants: 0.0214 and 0.559).
+
 ## Verified (2026-10-04, M4 Max, macOS 26.4.1)
 
 `tools/verify.sh` passes: see README "Status" for the numbers. In short: gains to
@@ -126,8 +209,37 @@ the knee ratio and position; H2/H1 and H3/H1 against Taylor; matched-pair H2
 cancellation and mismatch linearity; crossover's centre slope and notch depth;
 Y/C hue and describing function; Composite DG and luma shift; polarity; identity;
 the GPU against the CPU's run of the tables, and the tables against the harness's
-independent valves; the overlay; the model offline; 8 negative controls; 6
-mutants; 24 live controls; universal bundle; oxbow probe and selftest.
+independent valves; the overlay; the model offline; 8 negative controls; 8
+mutants (6 before v0.1.1); 24 live controls; universal bundle; oxbow probe and
+selftest.
+
+### Added for v0.1.1 (2026-11-29, same machine)
+
+`tools/verify.sh` green against a fresh universal build, the oxbow and Arena presets
+steps included. Run with v0.1.0's code, each new check fails.
+
+- **Construct** (offline, no GL): the first constructor 12-35 µs (budget 1 ms), no
+  log folder after two constructors; the first line logged makes it after the build line,
+  under `logs` and under `it's a "log" folder` (v0.1.0: 4.0-6.0 ms, 4 of 6 failed,
+  the quoted folder never logged).
+- **GL state**, at both rasters and on the software renderer: RGB and Composite,
+  five dirty hosts each, InitGL, two frames and DeInitGL hand every item back and
+  both frames are the clean host's to 0 (v0.1.0: 18 of 20 failed).
+- **Cache**, same three runs: the pass runs once over 8 identical frames in Y/C and
+  in Composite (v0.1.0: 8 of 8); a 28-step walk through every control is a fresh
+  session's picture at every step (bit for bit on the GPU, one ulp on the software
+  renderer); the 6 display-only steps don't run the pass (it ran on 22 of 28).
+- **Mutants**: 8 of 8 caught.
+- **Bench**: Composite 0.06 / 0.06-0.16 / 0.31 ms at 720p / 1080p / 4K (v0.1.0:
+  0.40 / 0.50 / 0.53), Y/C with four chroma stages 0.10 / 0.10-0.25 / 0.38 (v0.1.0:
+  0.39 / 0.66 / 0.64): held still, both now cost less than RGB's defaults
+  (0.18 / 0.13 / 0.72 in the same run). The new "Composite, Rest moving" column is
+  the pass drawn every frame: 0.40 / 0.43 / 0.64.
+- **Arena presets**: verify.sh's step, the compiled-in XML is what `arena.json` says.
+- **In Arena 7.29 on macOS**, through its REST API: the plugin loaded, all six
+  presets are listed and each recalls exactly (`arena_presets.py check`), and each
+  was drawn there as a still on a test picture (`arena_presets.py shots`). None was
+  checked moving.
 
 ### Mutation record (tools/mutate.sh)
 
@@ -139,6 +251,8 @@ mutants; 24 live controls; universal bundle; oxbow probe and selftest.
 | C++ push-pull `c1.ip - c2.ip` → `c1.ip + c2.ip` | `--crossover` |
 | C++ grid divider `rgi + source` → `rgi - source` | `--knee` |
 | C++ the knee alignment `knee / sinh` → `knee * sinh` | `--model` |
+| C++ the describing pass's key `memcmp( ... ) == 0` → `!= 0` (v0.1.1) | `--cache` |
+| C++ `HostGLState`'s `kUnits = 3` → `2`: the host's texture on unit 2 not given back (v0.1.1) | `--glstate` |
 
 ## Would this hold on another rasteriser, at another raster?
 
@@ -172,6 +286,14 @@ rendered check runs at 320×180 and 1280×720 and on Apple's software renderer.
   through each later stage's slope.
 - `--curve`: integer box geometry from the viewport; the lit span compared to
   ±1 px (measured 0).
+- `--glstate` (v0.1.1): state is compared item by item through the API, which no
+  raster changes; the picture against a clean session's at the raster given, to 0.
+- `--cache` (v0.1.1): which pass ran is a fragment count, W × H against W × H +
+  256 × 65, exact at any raster; the walk compares against a fresh session at the
+  same raster, to 0 on a GPU and one ulp of 1.0 on Apple's software renderer (its
+  session drift, a trap above).
+- `--construct` (v0.1.1): no GL. A wall-clock budget (1 ms, a third of the
+  fastest shell `mkdir -p` the fleet measured) against 12-35 µs.
 - Not yet run on Mesa llvmpipe (the fleet's Arena gate) or any non-Apple GPU.
   GLSL 4.10 reserved words are grepped for; glslc compiles all three shaders.
 
@@ -248,15 +370,28 @@ reader of it must know:
   from +0.
 - `stoatworks-backend/resolume-demo/sync.sh` did not list valve when this was written;
   the sweep's coordinator adds it. Re-vendor from there, never edit `demo/vendor/`.
+- **v0.1.1's describing-function cache is not ported.** The page still draws the
+  tables pass on every frame (`if (frame.needTables)` in plugin.js). Its checks don't
+  care: the crosscheck compares the tables, the chain and every uniform the pass is
+  given, not when it runs, and still reports all 36,611 lines identical. Nor is
+  `HostGLState` (the page owns its context) or the Arena presets (Resolume's menu,
+  not a control; the page keeps its own). The crosscheck links
+  `demo/tools/crosscheck/arena_presets_stub.cpp` in place of the installer: Valve.cpp's
+  constructor calls `installBundled`, and the real one carries CMake's embedded XML.
 
 ## Not done
 
-- Never loaded into Resolume on macOS. On Windows the fleet Arena gate passed 9/9 on
+- In Resolume on macOS, only driven through its REST API: v0.1.1 in Arena 7.29,
+  loaded, the six presets listed and recalled exactly, a contact sheet of stills
+  drawn (`arena_presets.py check` and `shots`). Nobody has watched it in Arena's
+  window; `HostGLState`, the quiet constructor and the cache are proven by the
+  harness, not in Arena. On Windows the fleet Arena gate passed v0.1.0 9/9 on
   win-lab (Arena 7.27.1, llvmpipe, 2026-10-04); its first run was 8/9 with the
   truncation check SKIPPED until the expectation recorded the two names at exactly
   16 characters as `declared`. The renamed chroma controls (`Chroma Pwr ...`) exist
   because a host gets only 16 characters of a parameter's name.
-- No OpenFX port. (Released as v0.1.0 on 2026-10-04 with a user guide;
+  v0.1.1 on Windows: WINDOWS_PENDING.
+- No OpenFX port; not in scope for 0.1.1 either. (Released as v0.1.0 on 2026-10-04 with a user guide;
   `StoatworksAbout.h` and `ATTRIBUTIONS.md` are generated by the backend now. The browser
   demo came later, on 2026-10-28: see below.)
 - The time-domain mechanisms, each the obvious next version: the **Miller pole**
@@ -266,6 +401,47 @@ reader of it must know:
   darkens what follows it, recovering over the grid leak's time constant);
   **supply sag** with APL; the **output transformer**; a **tone stack** between
   stages (a horizontal EQ).
+
+## Arena-native presets (v0.1.1)
+
+Six presets in Resolume's own preset menu, written by the fleet kit
+(`~/Projects/infrastructure/stoatworks-backend/resolume-presets/`): Warm Tube (the
+defaults at 0.6 V), High-Gain Fuzz (four 12AX7s at 0.3 V), Crossover Notch (no
+preamp, 70 V into the EL34 pair at 5 % idle), Hue-Kept Saturation (Y/C, the chroma
+through two 12AX7s at 3 V, no chroma power stage), Composite Overdrive (Composite at
+2 V) and Tired Valves (Mismatch 25 %, 3 V). Every one sets Signal, Interstage,
+Mismatch, the Luma / RGB group, Output (Fit) and Polarity (Corrected). Ledger keyed
+`VA01`.
+
+- **There is no Preset control, so every preset is Arena-only and
+  `presets/arena.json` is written by hand.** Edit it, then run
+  `python3 ~/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py build <worktree>`,
+  which writes `presets/arena/**.xml`. `cmake/ArenaPresets.cmake`
+  (`arena_presets_embed(valve_core … VA01)`) compiles that in, so commit both: the
+  build needs nothing but CMake. verify.sh's "Arena presets" step runs the kit's
+  `build . --check` and fails if the XML is stale; it is skipped loudly when the
+  kit is missing (`ARENA_PRESETS_KIT` overrides the path).
+- **Choices are written by option NAME** ("Y/C", "12AX7", "Push-pull"), looked up
+  in `presets/arena-schema.json`'s stored values, never by position.
+- **`keep` (no preset touches them):** Rest Level (a property of the clip: dark
+  footage wants 0.15-0.25), Mix, Show Curve and Arena's Opacity. The five that
+  aren't Y/C also `leave` the eight Chroma controls, which act only in Y/C. The
+  About block is text and buttons: never carried.
+- **Crossover Notch's flat step sits at Rest Level**, so at the default 0.3 it
+  reads dark. That is the cost of keeping Rest Level out of the presets; the
+  page's own "Cold EL34 pair" preset sets Rest 0.5 instead.
+- **Against a running Arena:** `arena_presets.py harvest <worktree>` re-reads the
+  control list into `presets/arena-schema.json` (redo it when a control
+  changes); `check` and `shots` need Arena restarted on the new build, because it
+  reads the preset folder once, at startup.
+- **The install:** the constructor calls `installBundled` once per process, only
+  inside Arena or Avenue. It replaces only a preset it wrote and the user hasn't
+  edited, and never deletes one, so a renamed or dropped preset stays on users'
+  disks: keep the names stable. `STOATWORKS_ARENA_PRESETS=off` stops it.
+  `source/ArenaPresets.{h,cpp}` and `cmake/ArenaPresets.cmake` are vendored by the
+  kit's `sync.sh`: fix the master, never here.
+- In Arena 7.29 on macOS all six were listed, recalled exactly and drawn as
+  stills, never watched moving.
 
 ## Open design questions
 

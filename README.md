@@ -6,10 +6,13 @@
 > class in a headless GL context and reads each claim back out of the picture it made,
 > from each valve's gain at its operating point and the grid-current knee to the
 > harmonics, the crossover notch and what happens to hue. Eight negative controls and
-> six one-character mutants show the checks can fail. It has **never been loaded into
-> Resolume on macOS**; on Windows it passed all nine of the fleet Arena gate's checks.
-> On macOS it's loaded by [oxbow](https://github.com/stoatworks-labs/oxbow), which is a
-> proper FFGL host but isn't Resolume. The numbers are under [Status](#status).
+> eight one-character mutants show the checks can fail. In Resolume on macOS it's only
+> been driven through Arena's REST API: v0.1.1 loads in Arena 7.29, and its six presets
+> are listed, recalled exactly and drawn there as stills on a test picture, never watched
+> moving. On Windows v0.1.0 passed all nine of the fleet Arena gate's checks;
+> v0.1.1 on Windows: WINDOWS_PENDING. On macOS it's also loaded by
+> [oxbow](https://github.com/stoatworks-labs/oxbow), which is a proper FFGL host but isn't
+> Resolume. The numbers are under [Status](#status).
 
 Your picture through a valve amplifier, run like a guitar through an overdriven amp, as an
 FFGL effect for [Resolume](https://resolume.com) Arena and Avenue. Turn the drive up and it
@@ -127,16 +130,68 @@ Start with **Drive**, then **Stages** and **Preamp**. Turn **Rest Level** down
 when a clip is dark and everything goes to black: that's the shadows
 sitting in the valve's cutoff.
 
+## Presets in Resolume's preset menu
+
+From v0.1.1, Resolume's own preset menu (the dropdown at the top of the effect's
+panel) has six presets for SW Valve. Valve has no Preset control, so all six are
+Arena-only. Each sets everything in the Signal group but Rest Level, the whole
+Luma / RGB group, Output (Fit) and Polarity (Corrected):
+
+- **Warm Tube**: the default amp, two 12AX7s into an EL34 pair, at 0.6 V of drive, in
+  RGB. Warmth rather than crunch.
+- **High-Gain Fuzz**: four 12AX7s into the pair at 0.3 V. A high-gain amp: the picture
+  goes nearly black and white.
+- **Crossover Notch**: no preamp, the EL34 pair driven directly with 70 V and biased
+  cold, at 5 % idle. A flat step through the tones at the valves' rest.
+- **Hue-Kept Saturation**: Y/C at the default 1.2 V, with the chroma through two 12AX7s
+  of its own at 3 V and no power stage. The colour saturates and limits; no hue moves.
+- **Composite Overdrive**: Composite at 2 V. Luma and colour share the valves, so the
+  colour's gain follows the brightness it rides on.
+- **Tired Valves**: RGB at 3 V with Mismatch at its full 25 %. Red, green and blue clip
+  at different levels, and the picture fringes in colour.
+
+`presets/arena.json` has the exact names and values; the Controls table above and
+the [user guide](docs/USER-GUIDE.md) say what each control does.
+
+There's nothing to install: the first time Arena or Avenue loads Valve, it writes
+them into `Documents/Resolume Arena/Presets/Video Effects/SW Valve/` (Avenue's own
+folders in Avenue) before Resolume reads that folder. Loaded anywhere but Resolume,
+it writes nothing. No preset touches **Rest Level** (set it for the clip: dark
+footage wants 0.15–0.25), **Mix**, **Show Curve** or Arena's Opacity, and the five
+that aren't Y/C leave the Chroma group alone (it only acts in Y/C). Crossover Notch's
+flat step sits at Rest Level, so at the default 0.3 it reads dark. Valve only
+replaces a preset it wrote and you haven't changed: edit one and yours stays, delete
+one and it stays gone. Delete the `SW Valve` folder to get them all back, or set
+`STOATWORKS_ARENA_PRESETS=off` to stop it writing anything.
+
 ## Status
 
-**v0.1.0, 4 October 2026, and still early days.**
+**v0.1.1, and still early days.** v0.1.0 came out on 4 October 2026. v0.1.1 adds
+the presets above, and:
+
+- Adding it no longer causes a short stall. Creating the effect ran a shell command
+  (4–6 ms on the first one); it now takes 12–35 µs, and the log works whatever its
+  folder's name contains (a quote in the path used to mean nothing was logged). The
+  log is made with its first line, when the plugin first sets up its graphics. Inside
+  Resolume the first one also writes the presets above.
+- It gives Resolume's drawing state back as it found it, and a host that leaves
+  blending, a scissor, face culling or a pixel-upload buffer on no longer spoils or
+  blanks the picture. With a pixel-upload buffer bound, v0.1.0 drew nothing.
+- Y/C and Composite are several times cheaper. Their describing-function pass now
+  runs only when a setting it uses changes, not on every frame, so held still they
+  cost less than RGB (figures below).
+
+**macOS, v0.1.1 in Resolume Arena 7.29**: Resolume has only driven it through its
+REST API. It loads, and every one of the six presets is listed under SW Valve and
+recalls exactly the values `presets/arena.json` asks for, read back through the
+API. Each was drawn there as a still on a test picture; none was watched moving.
 
 ### Measured offline, on macOS
 
 `tools/verify.sh` passes on this Mac (M4 Max, macOS 26.4.1) against a fresh
-universal Release build. It runs every rendered check at **two rasters**,
-320×180 and 1280×720, and again on **Apple's software renderer** at 320×180.
-The numbers below are at 1280×720.
+universal Release build, for v0.1.1 its `oxbow` and Arena presets steps included.
+It runs every rendered check at **two rasters**, 320×180 and 1280×720, and again
+on **Apple's software renderer** at 320×180. The numbers below are at 1280×720.
 
 | check | result |
 | --- | --- |
@@ -152,38 +207,50 @@ The numbers below are at 1280×720.
 | `--curve` | Show Curve draws exactly the curve the picture follows (0 px) and changes nothing outside its box |
 | `--model` | the eight valves are Koren's `Tube.lib` parameter for parameter; his law restated agrees to rounding; every operating point, load line and bias against the harness's own bisection solves; each table's rest is its centre node and reads exactly 0, its grid-current knee is on a node, and it reaches a kilovolt each way |
 | `--negative` | eight negative controls from six perturbed models — no grid current (against `--knee` and `--reference`), an undriven half, each half on its own load line, chroma as baseband U and V, the subcarrier round the valve, a 12AX7 with μ = 10 (against `--gain` and `--model`) — each **fails** its check, on the physics: without grid current the knee's ratio reads 1.00, not 0.029 |
-| mutation | six one-character mutants of the shipped GLSL and C++ (`tools/mutate.sh`), each caught |
+| `--construct` | from v0.1.1, no GL: the process's first constructor, run in a child process, takes **12–35 µs** (budget 1 ms) and makes no log folder; the first line logged makes it, after the build line, under a plain folder and one named `it's a "log" folder`. v0.1.0 took 4.0–6.0 ms and never logged under the quoted folder |
+| `--glstate` | from v0.1.1: a host that leaves a texture on four units, its own program, vertex array, buffers and framebuffers, unit 3 active, its own clear colour and pixel-store settings and a depth test, and in turn an additive blend, a scissor, both faces culled or a pixel-unpack buffer with row skips, in RGB and Composite: InitGL, two frames and DeInitGL hand every item back, and both frames are the clean host's picture to **0**. v0.1.0 failed 18 of the 20 checks |
+| `--cache` | from v0.1.1: over 8 identical frames in Y/C and in Composite the describing-function pass runs **once** (v0.1.0: 8 times), counted with a GL query and no test hook; a walk of 28 steps through every control is at every step a fresh session's picture, bit for bit (to one float ulp on the software renderer, which differs that much without the cache too); the 6 steps that move only the display don't run the pass |
+| Arena presets | from v0.1.1: the preset XML compiled in is what `presets/arena.json` says (the preset kit's `build . --check`) |
+| mutation | eight one-character mutants of the shipped GLSL and C++ (`tools/mutate.sh`), each caught; six before v0.1.1 |
 | `tools/sweep.py` | all **24** controls measurably change the picture |
 | the bundle | universal (`x86_64 arm64`), exports `plugMain`, ad-hoc signs; `oxbow` reports `SW Valve` / `VA01` / `effect` and renders 120 frames through `plugMain` |
 
 Render cost (GPU timer queries, median of 60 frames, on a GPU shared with
 other builds, so the figures move by up to 2× between runs): **0.1–0.2 ms** at
-720p and 1080p and **0.55 ms** at 4K for the defaults; Y/C and Composite add a
-small describing-function pass, **0.9 ms** at 4K at most. Solving the tables
-again when a valve, bias or mismatch setting moves costs about **10 ms** on the
-CPU for a whole chain (only the stages a setting touches are re-solved);
-Drive, Master, Interstage, Stages and Rest Level cost nothing. These are macOS
+720p and 1080p and **0.55–0.7 ms** at 4K for the defaults, which are RGB. From
+v0.1.1 the describing-function pass that Y/C and Composite need is drawn only when
+a setting it uses changes, so held still they cost less than RGB: Composite
+**0.06 / 0.06–0.16 / 0.31 ms** at 720p / 1080p / 4K (v0.1.0: 0.40 / 0.50 / 0.53),
+Y/C with four chroma stages **0.10 / 0.10–0.25 / 0.38 ms** (v0.1.0: 0.39 / 0.66 /
+0.64). While such a setting is moving the pass is drawn every frame, as v0.1.0 always
+drew it: Composite with Rest Level moving is 0.40 / 0.43 / 0.64 ms. Solving the
+tables again when a valve, bias or mismatch setting moves costs about **10 ms** on
+the CPU for a whole chain (only the stages a setting touches are re-solved);
+Drive, Master, Interstage, Stages and Rest Level need no solve. These are macOS
 figures only.
 
 ### Not established
 
-It has **never been loaded into Resolume on macOS**. Everything above was
-compiled, rendered and measured offline against the real plugin class in a
-headless CGL context, plus a load in `oxbow`. On Windows, a build of this source
+**In Resolume on macOS it's only been driven through Arena's REST API** (above):
+v0.1.1 loads, and its presets list, recall exactly and draw as stills. Everything in
+the table was compiled, rendered and measured offline against the real plugin class
+in a headless CGL context, plus a load in `oxbow`, and the v0.1.1 fixes are proven by
+the harness, not watched in Resolume. On Windows, a build of v0.1.0's source
 passed all 9 of the fleet Arena gate's checks on win-lab (Resolume Arena 7.27.1,
 Mesa llvmpipe, no GPU, 2026-10-04): it loads from Extra Effects, registers as
 `SW Valve` / `VA01` / effect, all 30 host controls match the declaration (the two
 names at exactly 16 characters arrive whole), it renders, every control (and Resolume's own
 Opacity: 25) moves the picture, and Arena's log stays clean. Software rendering says
-nothing about a GPU or about speed. I haven't tested how it looks on real footage at a
-show, how the controls read in Arena's inspector on macOS, or whether a 10 ms table solve
-is noticeable while you drag Bias. Koren's models are fits to published curves, good to a
+nothing about a GPU or about speed. v0.1.1 on Windows: WINDOWS_PENDING. I haven't
+tested how it looks on real footage at a show, how the controls read in Arena's
+inspector, or whether a 10 ms table solve is noticeable while you drag Bias. Koren's
+models are fits to published curves, good to a
 few per cent, and the circuit values are typical guitar-amp ones rather than any one
 amplifier's. The model is memoryless: the coupling capacitors' blocking, the
 Miller capacitance that would smear a 12AX7's output horizontally (and take a
 4.43 MHz chroma carrier out entirely), supply sag and the output transformer
 aren't in it. There's a [user guide](https://stoatworks-labs.com/software/valve/guide/).
-No OpenFX port, as it wasn't in scope for 0.1.0. There is a
+No OpenFX port, as it wasn't in scope for 0.1.0 or 0.1.1. There is a
 [browser demo](#browser-demo) now.
 
 ## Browser demo
@@ -201,7 +268,10 @@ browser's own Math every float the GPU reads is still identical. Thirteen frames
 with `vatest` on the same input came out pixel for pixel the same but for one alpha-edge
 pixel. It needs WebGL2 with `EXT_color_buffer_float` and a 4,097-texel-wide texture. Stages
 is a dropdown of its five values. It's a demo, not the plugin, and the page says what it
-doesn't reproduce.
+doesn't reproduce. It still draws the describing-function pass on every frame, as the
+plugin did before v0.1.1 (the crosscheck compares what the pass is given, not when it
+runs, and still finds every line identical), and its Presets menu is its own, not
+Resolume's six.
 
 ## Build
 
@@ -228,6 +298,8 @@ The offline harness renders the real plugin class headlessly:
 ./build/vatest --gain --knee --harmonics --crossover   # each claim, measured
 ./build/vatest --hue --dg --polarity --identity --reference --curve
 ./build/vatest --negative                              # and the checks can fail
+./build/vatest --glstate --cache                       # a messy host's GL state; the chroma pass runs only when it must
+./build/vatest --construct                             # creating it takes microseconds and touches no disk
 ./build/vatest --offline                               # what needs no GL (CI)
 ./build/vatest --bench                                 # 720p, 1080p and 4K
 python3 tools/sweep.py                                 # no control is silently dead

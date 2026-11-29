@@ -17,7 +17,7 @@ all fall out of the valves rather than being drawn.
 than captured from Resolume. Left: the clip. Right: the defaults, which are two 12AX7 stages into
 a push-pull pair of EL34s, 1.2 V of drive, resting at 0.3.*
 
-> **Before you rely on this:** it's released at **v0.1.0**, and still early days. The valves are
+> **Before you rely on this:** this is **v0.1.1**, and it's still early days. The valves are
 > measured rather than taken on trust, by a harness that drives the real plugin class and reads
 > each claim back out of the picture it made. The slope at the operating point is each valve's
 > small-signal gain to four or five figures (a 12AX7 stage 58.900 against 58.901 from theory,
@@ -28,12 +28,13 @@ a push-pull pair of EL34s, 1.2 V of drive, resting at 0.3.*
 > A cold pair's crossover notch has exactly the model's depth. Y/C keeps every hue to float
 > precision while RGB through the same valve turns hue by up to 0.58 rad, and Composite's chroma
 > gain follows the curve's slope up a modulated staircase. Eight deliberate faults are shown to
-> make those checks fail, and all 24 controls are shown to change the picture. It has **never
-> been loaded into Resolume on macOS**: the one host it's run in there is the fleet's own
-> test host, `oxbow`, for 120 frames.
+> make those checks fail, and all 24 controls are shown to change the picture. On macOS,
+> Resolume has only driven v0.1.1 through Arena's REST API: it loads in Arena 7.29, and its six
+> presets are listed, each recalls exactly, and each was drawn there as a still on a test
+> picture, never watched moving. The fleet's own test host, `oxbow`, has run it for 120 frames.
 > On Windows, a build of v0.1.0 loads, registers and renders in Resolume Arena 7.27.1, with every
 > control matching what the plugin declares and every one of them moving the picture. That was
-> on software rendering, so it says nothing about a GPU.
+> on software rendering, so it says nothing about a GPU. v0.1.1 on Windows: WINDOWS_PENDING.
 > Try it on a spare layer before you put it in a show.
 >
 > This codebase was created with AI assistance, directed and reviewed by a human author.
@@ -233,6 +234,43 @@ amplitude response magenta.
 
 ---
 
+## Presets in Resolume's preset menu
+
+From v0.1.1, Resolume's own preset menu, the dropdown at the top of the effect's panel, has six
+presets for SW Valve. Valve has no Preset control of its own, so all six are Arena-only. Each
+sets **Signal**, **Interstage** and **Mismatch**, the whole Luma / RGB group, **Output** (Fit)
+and **Polarity** (Corrected):
+
+- **Warm Tube**: the default amp, two 12AX7s into an EL34 pair at 70 % idle, at 0.6 V of drive,
+  in RGB. Warmth rather than the defaults' crunch.
+- **High-Gain Fuzz**: four 12AX7s into the same pair at 0.3 V. A high-gain amp: the picture goes
+  nearly black and white.
+- **Crossover Notch**: Stages at 0, the EL34 pair driven directly with 70 V and Power Bias right
+  down at 5 % idle. The pair's crossover, a flat step through the tones at the valves' rest.
+- **Hue-Kept Saturation**: Y/C, the luma through the default amp at 1.2 V, the chroma through two
+  12AX7s of its own at 3 V with no power stage. The colour saturates and then limits, and no hue
+  moves.
+- **Composite Overdrive**: Composite through the default amp at 2 V. Luma and colour share the
+  valves, so the colour's gain follows the brightness it rides on (differential gain).
+- **Tired Valves**: RGB at 3 V with Mismatch at its full 25 %. Red, green and blue get three
+  different valve sets and clip at different levels, so the picture fringes in colour.
+
+`presets/arena.json`, in the source, has the exact names and values; the Signal, Luma / RGB,
+Chroma and Output sections above say what each value does.
+
+There's nothing to install. The first time Arena or Avenue loads Valve, it writes them into
+`Documents/Resolume Arena/Presets/Video Effects/SW Valve/` (Avenue's own folders in Avenue)
+before Resolume reads that folder, so they're there on the first launch. Loaded anywhere but
+Resolume, it writes nothing. They leave **Rest Level** (that belongs to the clip: dark footage
+wants 0.15–0.25), **Mix**, **Show Curve** and Arena's own Opacity alone, and the five that aren't
+Y/C leave the Chroma group alone too, since it only acts in Y/C. Crossover Notch's flat step sits
+at Rest Level, so at the default 0.3 it reads dark. Valve only replaces a preset it wrote and you
+haven't changed: edit one and yours stays, delete one and it stays gone. Delete the whole
+`SW Valve` folder to get them all back, or set the environment variable
+`STOATWORKS_ARENA_PRESETS=off` to stop it writing anything.
+
+---
+
 ## How it works
 
 Each valve is Norman Koren's 1996 model: one equation for the plate current against the grid and
@@ -247,11 +285,14 @@ single-ended stage on the transformer's load about its supply.
 Because every stage here is instantaneous, each one is a fixed curve. The plugin solves each
 curve once, when a setting it depends on changes, at 4,097 points on the computer's processor,
 and the graphics card only looks them up. Drive, Master, Interstage, Stages and Rest Level are
-applied between lookups, so moving them costs nothing.
+applied between lookups, so moving them re-solves nothing.
 
 In Y/C and Composite the chroma is a subcarrier: a small pass works out, for every level and
 amplitude, what comes out of the valves over one cycle of it. That's the average, which joins
-the luma in Composite, and the fundamental, which is the chroma the decoder keeps.
+the luma in Composite, and the fundamental, which is the chroma the decoder keeps. From v0.1.1
+the pass runs only when a setting it uses changes (anything in the Luma / RGB and Chroma groups,
+Rest Level, Interstage or Mismatch), not on every frame; Output, Polarity, Show Curve and Mix
+never run it.
 
 The picture is un-premultiplied before the valves and premultiplied after, so clips with alpha
 keep clean edges.
@@ -260,10 +301,14 @@ keep clean edges.
 
 ## Performance
 
-The display costs about 0.1–0.2 ms a frame at 720p and 1080p and about 0.6 ms at 4K on an Apple
-M4 Max; Y/C and Composite add up to 0.3 ms. Changing a valve, a bias or the mismatch re-solves the
-curves that setting touches, which takes a few milliseconds of processor time (about 10 ms for a
-whole chain). Dragging Bias continuously costs that on every frame.
+The display costs about 0.1–0.2 ms a frame at 720p and 1080p and about 0.6–0.7 ms at 4K on an
+Apple M4 Max, at the defaults (RGB). From v0.1.1, Y/C and Composite held still cost less than
+that: Composite about 0.06 ms at 720p and 0.3 ms at 4K, because the chroma's pass (How it works)
+only runs when a setting it uses changes. While you move one, it runs every frame, as it always
+did before v0.1.1: Composite with Rest Level moving costs about 0.4 ms at 720p and 1080p and
+0.65 ms at 4K. Changing a valve, a bias or the mismatch re-solves the curves that setting
+touches, which takes a few milliseconds of processor time (about 10 ms for a whole chain).
+Dragging Bias continuously costs that on every frame.
 
 ---
 
@@ -299,14 +344,24 @@ Windows  %LOCALAPPDATA%\valve\logs\valve.YYYY-MM-DD.log
 ```
 
 It records the build that was loaded, the GL vendor, renderer and version at load, and which
-shader failed if one did.
+shader failed if one did. From v0.1.1 the folder and the file are made with the first line
+logged, when the plugin first sets up its graphics, not when Resolume creates it, and on macOS a
+quote in the folder's path no longer stops the log being written.
+
+Before v0.1.1, a host that left a pixel-upload buffer bound stopped the plugin's tables being
+allocated, so the effect drew nothing. From v0.1.1 it sets its own drawing state for its passes
+and gives Resolume's back afterwards, so blending, a scissor, face culling or a pixel-upload
+buffer left on by the host no longer spoil or blank the picture.
 
 ---
 
 ## Known limits
 
-- **Never loaded into Resolume on macOS**, and nothing has driven the controls in a host. How the
-  controls read in the inspector is untested.
+- **In Resolume, only driven through Arena's REST API.** On macOS, v0.1.1 loads in Arena 7.29
+  and its six presets are listed, recalled exactly and drawn as stills on a test picture; nobody
+  has watched it moving in Arena's window. How the controls read in the inspector is untested,
+  and the v0.1.1 fixes are proven by the harness, not in Resolume.
+  v0.1.1 on Windows: WINDOWS_PENDING.
 - **Instantaneous valves only.** A real valve stage also smears a picture sideways (the Miller
   capacitance: a 12AX7 would lose most of a video signal's bandwidth and all of its colour), its
   coupling capacitors charge up after something bright (blocking), and its supply sags. None of
@@ -320,11 +375,13 @@ shader failed if one did.
   driven into hard clipping.
 - **Checked at up to 1280×720**, and timed at 4K. **Only ever run on an Apple M4 Max**, although
   the macOS build has an Intel slice in it.
-- **No presets, no audio input** and no OpenFX version.
+- **No audio input, and no Preset control**: the six presets are only in Resolume's own menu.
+  No OpenFX version.
 - **There's a browser demo** at [valve-demo.stoatworks-labs.com](https://valve-demo.stoatworks-labs.com).
   It's a port to a web page rather than the plugin itself: the shaders run in WebGL2 unedited,
   and the valve solver is rewritten in JavaScript, which a check in the repository holds to
-  the plugin's own C++. The page lists what it doesn't reproduce.
+  the plugin's own C++. The page lists what it doesn't reproduce. It still runs the chroma's
+  pass on every frame, as the plugin did before v0.1.1, and its presets are its own.
 
 ---
 
