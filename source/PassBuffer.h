@@ -10,9 +10,11 @@ namespace valvefx
     Four things on top of the SDK's FFGLFBO.
 
     **It reallocates only when it has to.** Ensure() is called every frame and
-    is a no-op in the overwhelming majority of them. Nothing in this plugin
-    carries state across frames -- a valve chain is memoryless -- so a
-    reallocation that clears loses nothing.
+    is a no-op in the overwhelming majority of them. No picture in this plugin
+    depends on an earlier frame -- a valve chain is memoryless. The one buffer,
+    the describing functions, is kept between frames only as a cache of what
+    the settings decide, and Valve marks it stale when Ensure has to allocate
+    it, so a reallocation that clears loses nothing.
 
     **It actually frees its colour texture.** `ffglex::FFGLFBO::Release()`
     deletes the framebuffer and the depth renderbuffer, then tests

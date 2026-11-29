@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.15)
 
 project(Valve
-    VERSION 0.1.0
+    VERSION 0.1.1
     LANGUAGES CXX
 )
 
@@ -70,6 +70,7 @@ add_library(valve_core OBJECT
     source/StoatworksAboutParams.h
     source/Diag.h
     source/Diag.cpp
+    source/GLState.h
     source/Valves.h
     source/Valves.cpp
     source/Chain.h
@@ -82,12 +83,21 @@ add_library(valve_core OBJECT
     source/Shaders.cpp
     source/Valve.h
     source/Valve.cpp
+    source/ArenaPresets.h
+    source/ArenaPresets.cpp
 )
 
 target_include_directories(valve_core PUBLIC source)
 target_link_libraries(valve_core PUBLIC ffgl::sdk)
 target_compile_definitions(valve_core PUBLIC VALVE_VERSION="${PROJECT_VERSION}")
 set_target_properties(valve_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Arena-native presets (presets/arena/**.xml, built by arena_presets.py),
+# written into Resolume's preset folder on first load under a ledger keyed by
+# VA01. See source/ArenaPresets.h.
+# Anywhere but Resolume it writes nothing.
+include(cmake/ArenaPresets.cmake)
+arena_presets_embed(valve_core "${CMAKE_CURRENT_SOURCE_DIR}/presets/arena" VA01)
 
 find_package(Threads REQUIRED)
 target_link_libraries(valve_core PUBLIC Threads::Threads)

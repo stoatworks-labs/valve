@@ -35,6 +35,14 @@
 		                                same tables, and those against the model
 		vatest --curve                  Show Curve draws the curve the picture
 		                                follows
+		vatest --glstate                InitGL, frames and DeInitGL leave a
+		                                dirty host's GL state as they found
+		                                it, and draw what a clean host gets
+		vatest --cache                  the describing-function pass runs
+		                                only when something it reads moves,
+		                                and every picture is a fresh session's
+		vatest --construct              the first constructor takes
+		                                microseconds and touches no disk
 		vatest --negative               every check above can FAIL
 		vatest --offline                the checks that need no GL
 		vatest --bench                  the render cost
@@ -52,12 +60,21 @@
 
 #include "Chain.h"
 #include "Controls.h"
+#include "Diag.h"
 #include "Shaders.h"
 #include "Valve.h"
 #include "Valves.h"
 
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl3.h>
+#include <crt_externs.h>
+#include <dirent.h>
+#include <ftw.h>
+#include <limits.h>
+#include <mach-o/dyld.h>
+#include <spawn.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <zlib.h>
 
 #include <algorithm>
@@ -2530,6 +2547,644 @@ int runNegative( int W, int H )
 }
 
 //---------------------------------------------------------------------------
+// --glstate: the host's GL state, as it was; a dirty host, the same picture.
+//---------------------------------------------------------------------------
+GLuint makeProgram()
+{
+	const char* vs = "#version 410 core\nvoid main() { gl_Position = vec4( 0.0 ); }\n";
+	const char* fs = "#version 410 core\nout vec4 c;\nvoid main() { c = vec4( 1.0 ); }\n";
+	const GLuint v = glCreateShader( GL_VERTEX_SHADER ), f = glCreateShader( GL_FRAGMENT_SHADER );
+	glShaderSource( v, 1, &vs, nullptr );
+	glShaderSource( f, 1, &fs, nullptr );
+	glCompileShader( v );
+	glCompileShader( f );
+	const GLuint program = glCreateProgram();
+	glAttachShader( program, v );
+	glAttachShader( program, f );
+	glLinkProgram( program );
+	glDeleteShader( v );
+	glDeleteShader( f );
+	GLint linked = 0;
+	glGetProgramiv( program, GL_LINK_STATUS, &linked );
+	return linked ? program : 0;
+}
+
+/// Everything a host might keep across a plugin call that this plugin's
+/// calls could disturb: the fleet's list, the pixel-store state the table
+/// upload reads, and unit 3, which the plugin never uses.
+struct GLSnapshot
+{
+	static constexpr int kUnits = 4;
+	GLint program = 0, activeTexture = 0, textures[ kUnits ] = {}, vertexArray = 0, arrayBuffer = 0, unpackBuffer = 0;
+	GLint drawFramebuffer = 0, readFramebuffer = 0, viewport[ 4 ] = {}, scissorBox[ 4 ] = {};
+	GLint packAlignment = 0, unpackAlignment = 0, unpackRowLength = 0, unpackSkipPixels = 0, unpackSkipRows = 0, cullMode = 0;
+	GLint blendSrcRGB = 0, blendDstRGB = 0, blendSrcAlpha = 0, blendDstAlpha = 0, blendEqRGB = 0, blendEqAlpha = 0;
+	GLfloat clearColour[ 4 ] = {};
+	GLboolean blend = 0, depthTest = 0, cullFace = 0, scissorTest = 0;
+
+	void Take()
+	{
+		glGetIntegerv( GL_CURRENT_PROGRAM, &program );
+		glGetIntegerv( GL_ACTIVE_TEXTURE, &activeTexture );
+		for( int u = 0; u < kUnits; ++u )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
+			glGetIntegerv( GL_TEXTURE_BINDING_2D, &textures[ u ] );
+		}
+		glActiveTexture( static_cast< GLenum >( activeTexture ) );
+		glGetIntegerv( GL_VERTEX_ARRAY_BINDING, &vertexArray );
+		glGetIntegerv( GL_ARRAY_BUFFER_BINDING, &arrayBuffer );
+		glGetIntegerv( GL_PIXEL_UNPACK_BUFFER_BINDING, &unpackBuffer );
+		glGetIntegerv( GL_DRAW_FRAMEBUFFER_BINDING, &drawFramebuffer );
+		glGetIntegerv( GL_READ_FRAMEBUFFER_BINDING, &readFramebuffer );
+		glGetIntegerv( GL_VIEWPORT, viewport );
+		glGetIntegerv( GL_SCISSOR_BOX, scissorBox );
+		glGetIntegerv( GL_PACK_ALIGNMENT, &packAlignment );
+		glGetIntegerv( GL_UNPACK_ALIGNMENT, &unpackAlignment );
+		glGetIntegerv( GL_UNPACK_ROW_LENGTH, &unpackRowLength );
+		glGetIntegerv( GL_UNPACK_SKIP_PIXELS, &unpackSkipPixels );
+		glGetIntegerv( GL_UNPACK_SKIP_ROWS, &unpackSkipRows );
+		glGetIntegerv( GL_CULL_FACE_MODE, &cullMode );
+		glGetIntegerv( GL_BLEND_SRC_RGB, &blendSrcRGB );
+		glGetIntegerv( GL_BLEND_DST_RGB, &blendDstRGB );
+		glGetIntegerv( GL_BLEND_SRC_ALPHA, &blendSrcAlpha );
+		glGetIntegerv( GL_BLEND_DST_ALPHA, &blendDstAlpha );
+		glGetIntegerv( GL_BLEND_EQUATION_RGB, &blendEqRGB );
+		glGetIntegerv( GL_BLEND_EQUATION_ALPHA, &blendEqAlpha );
+		glGetFloatv( GL_COLOR_CLEAR_VALUE, clearColour );
+		blend       = glIsEnabled( GL_BLEND );
+		depthTest   = glIsEnabled( GL_DEPTH_TEST );
+		cullFace    = glIsEnabled( GL_CULL_FACE );
+		scissorTest = glIsEnabled( GL_SCISSOR_TEST );
+	}
+
+	/// The names of everything that differs.
+	std::string Diff( const GLSnapshot& o ) const
+	{
+		std::string out;
+		auto add = [ &out ]( bool same, const char* name ) {
+			if( !same )
+				out += std::string( out.empty() ? "" : ", " ) + name;
+		};
+		const char* const unitNames[ kUnits ] = { "unit 0", "unit 1", "unit 2", "unit 3" };
+		add( program == o.program, "program" );
+		add( activeTexture == o.activeTexture, "active unit" );
+		for( int u = 0; u < kUnits; ++u )
+			add( textures[ u ] == o.textures[ u ], unitNames[ u ] );
+		add( vertexArray == o.vertexArray, "vertex array" );
+		add( arrayBuffer == o.arrayBuffer, "array buffer" );
+		add( unpackBuffer == o.unpackBuffer, "unpack buffer" );
+		add( drawFramebuffer == o.drawFramebuffer, "draw framebuffer" );
+		add( readFramebuffer == o.readFramebuffer, "read framebuffer" );
+		add( std::equal( viewport, viewport + 4, o.viewport ), "viewport" );
+		add( std::equal( scissorBox, scissorBox + 4, o.scissorBox ), "scissor box" );
+		add( packAlignment == o.packAlignment, "pack alignment" );
+		add( unpackAlignment == o.unpackAlignment, "unpack alignment" );
+		add( unpackRowLength == o.unpackRowLength && unpackSkipPixels == o.unpackSkipPixels && unpackSkipRows == o.unpackSkipRows,
+		     "unpack row length / skips" );
+		add( cullMode == o.cullMode, "cull face mode" );
+		add( blendSrcRGB == o.blendSrcRGB && blendDstRGB == o.blendDstRGB && blendSrcAlpha == o.blendSrcAlpha && blendDstAlpha == o.blendDstAlpha,
+		     "blend function" );
+		add( blendEqRGB == o.blendEqRGB && blendEqAlpha == o.blendEqAlpha, "blend equation" );
+		add( std::equal( clearColour, clearColour + 4, o.clearColour ), "clear colour" );
+		add( blend == o.blend, "blend enable" );
+		add( depthTest == o.depthTest, "depth test enable" );
+		add( cullFace == o.cullFace, "cull enable" );
+		add( scissorTest == o.scissorTest, "scissor enable" );
+		return out;
+	}
+};
+
+/// A host that is not in the FFGL default state: something bound on every
+/// unit, program, vertex array, buffer and framebuffer the plugin uses, unit
+/// 3 active, a pixel-unpack buffer and its own pixel-store settings, and the
+/// capabilities that would change a draw left on.
+struct DirtyHost
+{
+	GLuint program = 0, textures[ GLSnapshot::kUnits ] = {}, vertexArray = 0, arrayBuffer = 0, unpackBuffer = 0, readFbo = 0, readTexture = 0;
+
+	DirtyHost()
+	{
+		program = makeProgram();
+		for( GLuint& t : textures )
+			t = makeTexture( 4, 4, GL_RGBA8, GL_UNSIGNED_BYTE, nullptr );
+		glGenVertexArrays( 1, &vertexArray );
+		glGenBuffers( 1, &arrayBuffer );
+		//A small unpack buffer, as a host streaming its clips through PBOs
+		//might leave bound: a CPU pointer handed to glTex*Image with it bound
+		//is an offset into it.
+		glGenBuffers( 1, &unpackBuffer );
+		glBindBuffer( GL_PIXEL_UNPACK_BUFFER, unpackBuffer );
+		glBufferData( GL_PIXEL_UNPACK_BUFFER, 256, nullptr, GL_STREAM_DRAW );
+		glBindBuffer( GL_PIXEL_UNPACK_BUFFER, 0 );
+		readTexture = makeTexture( 4, 4, GL_RGBA8, GL_UNSIGNED_BYTE, nullptr );
+		readFbo     = makeFramebuffer( readTexture );
+		glBindFramebuffer( GL_FRAMEBUFFER, 0 );
+	}
+
+	~DirtyHost()
+	{
+		glDeleteFramebuffers( 1, &readFbo );
+		glDeleteTextures( 1, &readTexture );
+		glDeleteBuffers( 1, &unpackBuffer );
+		glDeleteBuffers( 1, &arrayBuffer );
+		glDeleteVertexArrays( 1, &vertexArray );
+		glDeleteTextures( GLSnapshot::kUnits, textures );
+		glDeleteProgram( program );
+	}
+
+	void Apply( GLuint drawFbo, int W, int H, bool withBlend, bool withScissor, bool withCull, bool withUnpack ) const
+	{
+		glBindFramebuffer( GL_DRAW_FRAMEBUFFER, drawFbo );
+		glBindFramebuffer( GL_READ_FRAMEBUFFER, readFbo );
+		glViewport( 0, 0, W, H );
+		glUseProgram( program );
+		for( int u = 0; u < GLSnapshot::kUnits; ++u )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
+			glBindTexture( GL_TEXTURE_2D, textures[ u ] );
+		}
+		glActiveTexture( GL_TEXTURE3 );
+		glBindVertexArray( vertexArray );
+		glBindBuffer( GL_ARRAY_BUFFER, arrayBuffer );
+		glClearColor( 0.1f, 0.2f, 0.3f, 0.4f );
+		glPixelStorei( GL_PACK_ALIGNMENT, 2 );
+		glPixelStorei( GL_UNPACK_ALIGNMENT, 8 );
+		glBlendFuncSeparate( GL_ONE, GL_ONE, GL_ZERO, GL_ONE );
+		glBlendEquationSeparate( GL_FUNC_ADD, GL_MAX );
+		glScissor( 0, 0, W / 2, H / 2 );
+		glCullFace( GL_FRONT_AND_BACK );
+		glEnable( GL_DEPTH_TEST );
+		if( withBlend )
+			glEnable( GL_BLEND );
+		if( withScissor )
+			glEnable( GL_SCISSOR_TEST );
+		if( withCull )
+			glEnable( GL_CULL_FACE );
+		if( withUnpack )
+		{
+			glBindBuffer( GL_PIXEL_UNPACK_BUFFER, unpackBuffer );
+			glPixelStorei( GL_UNPACK_ROW_LENGTH, 64 );
+			glPixelStorei( GL_UNPACK_SKIP_PIXELS, 3 );
+			glPixelStorei( GL_UNPACK_SKIP_ROWS, 1 );
+		}
+	}
+
+	/// Back to the default state, so the harness's own uploads and read-backs
+	/// are clean.
+	static void Clean()
+	{
+		glDisable( GL_BLEND );
+		glDisable( GL_SCISSOR_TEST );
+		glDisable( GL_CULL_FACE );
+		glDisable( GL_DEPTH_TEST );
+		glCullFace( GL_BACK );
+		glBlendFuncSeparate( GL_ONE, GL_ZERO, GL_ONE, GL_ZERO );
+		glBlendEquationSeparate( GL_FUNC_ADD, GL_FUNC_ADD );
+		glUseProgram( 0 );
+		for( int u = GLSnapshot::kUnits - 1; u >= 0; --u )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
+			glBindTexture( GL_TEXTURE_2D, 0 );
+		}
+		glBindVertexArray( 0 );
+		glBindBuffer( GL_ARRAY_BUFFER, 0 );
+		glBindBuffer( GL_PIXEL_UNPACK_BUFFER, 0 );
+		glBindFramebuffer( GL_FRAMEBUFFER, 0 );
+		glPixelStorei( GL_PACK_ALIGNMENT, 4 );
+		glPixelStorei( GL_UNPACK_ALIGNMENT, 4 );
+		glPixelStorei( GL_UNPACK_ROW_LENGTH, 0 );
+		glPixelStorei( GL_UNPACK_SKIP_PIXELS, 0 );
+		glPixelStorei( GL_UNPACK_SKIP_ROWS, 0 );
+	}
+};
+
+struct GLStateVariant
+{
+	const char* what;
+	bool blend, scissor, cull, unpack;
+};
+
+/// One clean session: InitGL, then the frames, read back in float.
+bool cleanFrames( int W, int H, const std::vector< std::string >& settings, const std::vector< float > ( &card )[ 2 ],
+                  std::vector< float > ( &out )[ 2 ] )
+{
+	Session s;
+	for( const std::string& setting : settings )
+	{
+		std::string error;
+		applySetting( s.plugin, setting, error );
+	}
+	if( !s.begin( W, H ) )
+		return false;
+	for( int f = 0; f < 2; ++f )
+	{
+		out[ f ] = s.through( card[ f ] );
+		if( out[ f ].empty() )
+			return false;
+	}
+	s.end();
+	return true;
+}
+
+/// The same frames, InitGL and DeInitGL handed a dirty host each time.
+/// `changed` collects every call's differences; `worst` the largest
+/// difference from the clean frames.
+bool dirtyFrames( int W, int H, const std::vector< std::string >& settings, const std::vector< float > ( &card )[ 2 ],
+                  const std::vector< float > ( &clean )[ 2 ], const DirtyHost& host, const GLStateVariant& v, std::string& changed, double& worst )
+{
+	Session s;
+	s.width  = W;
+	s.height = H;
+	for( const std::string& setting : settings )
+	{
+		std::string error;
+		applySetting( s.plugin, setting, error );
+	}
+	auto call = [ & ]( const char* name, GLuint drawFbo, const std::function< bool() >& f ) {
+		host.Apply( drawFbo, W, H, v.blend, v.scissor, v.cull, v.unpack );
+		GLSnapshot before, after;
+		before.Take();
+		const bool ok = f();
+		after.Take();
+		const std::string diff = before.Diff( after );
+		if( !diff.empty() )
+			changed += std::string( changed.empty() ? "" : "; " ) + name + ": " + diff;
+		DirtyHost::Clean();
+		return ok;
+	};
+
+	FFGLViewportStruct viewport = {};
+	viewport.width              = static_cast< FFUInt32 >( W );
+	viewport.height             = static_cast< FFUInt32 >( H );
+	if( !call( "InitGL", 0, [ & ] { return s.plugin.InitGL( &viewport ) == FF_SUCCESS; } ) )
+		return false;
+	s.makeTargets();
+
+	bool ok = true;
+	for( int f = 0; f < 2 && ok; ++f )
+	{
+		const std::vector< float > flipped = flipRows( card[ f ], W, H );
+		glBindTexture( GL_TEXTURE_2D, s.sourceTexture );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, W, H, GL_RGBA, GL_FLOAT, flipped.data() );
+		glBindTexture( GL_TEXTURE_2D, 0 );
+		//The host's target holds something already: the plugin's draw
+		//replaces every pixel, so a blend the plugin let through shows.
+		glBindFramebuffer( GL_FRAMEBUFFER, s.outputFBO );
+		glViewport( 0, 0, W, H );
+		glClearColor( 0.25f, 0.25f, 0.25f, 0.25f );
+		glClear( GL_COLOR_BUFFER_BIT );
+		ok = call( f == 0 ? "frame 1" : "frame 2", s.outputFBO, [ & ] { return s.plugin.ProcessOpenGL( &s.process ) == FF_SUCCESS; } );
+		const std::vector< float > got = s.readBackFloat();
+		for( size_t i = 0; i < got.size(); ++i )
+			worst = std::max( worst, std::fabs( static_cast< double >( got[ i ] ) - clean[ f ][ i ] ) );
+	}
+	call( "DeInitGL", 0, [ & ] { return s.plugin.DeInitGL() == FF_SUCCESS; } );
+	s.dropTargets();
+	return ok;
+}
+
+/// FFGL says a host hands its context over in a default state, and the
+/// plugin should hand it back the same way; a host that keeps something
+/// bound across a plugin call expects to find it. So: a host with something
+/// bound on every unit, the program, vertex array, buffers and framebuffers,
+/// unit 3 active, its own clear colour and pixel-store settings, and in turn
+/// an additive blend, a scissor, both faces culled and a pixel-unpack buffer.
+/// InitGL, two frames (the first uploads every table and allocates the
+/// describing-function buffer) and DeInitGL must each leave every piece of
+/// that as the host left it, and the picture must be the one a clean host
+/// gets, float for float. In RGB, and in Composite, which runs the tables
+/// pass too.
+int runGLState( int W, int H )
+{
+	int failures = 0;
+	std::vector< float > card[ 2 ] = { buildCard( W, H ), noise( W, H, 11 ) };
+	//Half-transparent too, so a blend that touched alpha would show.
+	for( size_t i = 0; i < card[ 1 ].size(); i += 4 )
+		for( int c = 0; c < 4; ++c )
+			card[ 1 ][ i + static_cast< size_t >( c ) ] *= 0.5f;
+
+	const GLStateVariant variants[] = {
+		{ "bindings everywhere, a depth test", false, false, false, false },
+		{ "an additive blend left on", true, false, false, false },
+		{ "a scissor on the bottom-left quarter", false, true, false, false },
+		{ "both faces culled", false, false, true, false },
+		{ "an unpack buffer and unpack skips", false, false, false, true },
+	};
+	struct Mode
+	{
+		const char* what;
+		std::vector< std::string > settings;
+	};
+	const Mode modes[] = { { "RGB", {} }, { "Composite", { "Signal=2" } } };
+
+	DirtyHost host;
+	DirtyHost::Clean();
+	for( const Mode& m : modes )
+	{
+		std::vector< float > clean[ 2 ];
+		if( !cleanFrames( W, H, m.settings, card, clean ) )
+		{
+			failures += report( false, "glstate: %s: a clean session would not render", m.what );
+			continue;
+		}
+		for( const GLStateVariant& v : variants )
+		{
+			std::string changed;
+			double worst  = 0.0;
+			const bool ok = dirtyFrames( W, H, m.settings, card, clean, host, v, changed, worst );
+			failures += report( ok && changed.empty(), "glstate: %-9s %-37s InitGL, two frames, DeInitGL leave it as found%s%s", m.what, ( std::string( v.what ) + ":" ).c_str(),
+			                    changed.empty() ? "" : " -- changed: ", changed.c_str() );
+			failures += report( ok && worst == 0.0, "glstate: %-9s %-37s both frames are the clean host's (worst %.3g)", m.what, ( std::string( v.what ) + ":" ).c_str(), worst );
+		}
+	}
+	return failures;
+}
+
+//---------------------------------------------------------------------------
+// --construct: the first constructor takes microseconds and touches no disk.
+//---------------------------------------------------------------------------
+/// The child half: one process, so this constructor is the process's first.
+int runConstructProbe( const std::string& dir )
+{
+	setenv( "VALVE_LOG_DIR", dir.c_str(), 1 );
+	struct stat st {};
+	double firstUs = 0.0, secondUs = 0.0;
+	bool folderAfter = false;
+	{
+		const auto t0 = std::chrono::steady_clock::now();
+		Valve first;
+		const auto t1 = std::chrono::steady_clock::now();
+		Valve second;
+		const auto t2 = std::chrono::steady_clock::now();
+		firstUs     = std::chrono::duration< double, std::micro >( t1 - t0 ).count();
+		secondUs    = std::chrono::duration< double, std::micro >( t2 - t1 ).count();
+		folderAfter = stat( dir.c_str(), &st ) == 0;
+	}
+	const char* line = "construct probe: the first line";
+	valvefx::diag::info( line );
+	bool logged = false;
+	if( DIR* d = opendir( dir.c_str() ) )
+	{
+		while( dirent* entry = readdir( d ) )
+		{
+			if( entry->d_name[ 0 ] == '.' )
+				continue;
+			std::ifstream file( dir + "/" + entry->d_name );
+			const std::string text( ( std::istreambuf_iterator< char >( file ) ), std::istreambuf_iterator< char >() );
+			const size_t build = text.find( "plugin loaded" ), mine = text.find( line );
+			logged = logged || ( build != std::string::npos && mine != std::string::npos && build < mine );
+		}
+		closedir( d );
+	}
+	std::printf( "first_us %.1f\nsecond_us %.1f\nfolder_after_construct %d\nlogged %d\n", firstUs, secondUs, folderAfter ? 1 : 0, logged ? 1 : 0 );
+	return 0;
+}
+
+int removeEntry( const char* path, const struct stat*, int, struct FTW* )
+{
+	return remove( path );
+}
+
+/// Arena 7.29 deinitialises one plugin on another thread while it
+/// instantiates the next, and the SDK's prototype is deleted mid-instantiateGL
+/// behind a slow constructor. So the process's FIRST constructor -- the one
+/// that used to run `mkdir -p` through a shell and write the build line --
+/// must take microseconds and touch no disk; the folder waits for the first
+/// line logged. Run in a child process, so that constructor really is the
+/// first, against a plain folder and one whose name a shell would have to
+/// quote.
+int runConstruct()
+{
+	std::printf( "== construct: the first constructor takes microseconds and touches no disk (no GL)\n" );
+	constexpr double kBudgetUs = 1000.0;//a third of the fastest `mkdir -p` through a shell the fleet measured
+	int failures = 0;
+	char self[ PATH_MAX ];
+	uint32_t length = sizeof( self );
+	if( _NSGetExecutablePath( self, &length ) != 0 )
+		return report( false, "construct: could not find this executable" );
+	const char* tmp  = std::getenv( "TMPDIR" );
+	std::string base = std::string( tmp && *tmp ? tmp : "/tmp" ) + "/vatest-construct-XXXXXX";
+	if( mkdtemp( &base[ 0 ] ) == nullptr )
+		return report( false, "construct: could not make a scratch folder" );
+	for( const char* name : { "logs", "it's a \"log\" folder" } )
+	{
+		const std::string dir = base + "/" + name + "/valve";
+		int out[ 2 ];
+		if( pipe( out ) != 0 )
+			return report( false, "construct: could not make a pipe" );
+		posix_spawn_file_actions_t actions;
+		posix_spawn_file_actions_init( &actions );
+		posix_spawn_file_actions_adddup2( &actions, out[ 1 ], STDOUT_FILENO );
+		posix_spawn_file_actions_addclose( &actions, out[ 0 ] );
+		std::string arg   = "--construct-probe";
+		char* argv[]      = { self, &arg[ 0 ], const_cast< char* >( dir.c_str() ), nullptr };
+		pid_t pid         = 0;
+		const int spawned = posix_spawn( &pid, self, &actions, nullptr, argv, *_NSGetEnviron() );
+		posix_spawn_file_actions_destroy( &actions );
+		close( out[ 1 ] );
+		std::string text;
+		char buffer[ 256 ];
+		ssize_t got = 0;
+		while( spawned == 0 && ( got = read( out[ 0 ], buffer, sizeof( buffer ) ) ) > 0 )
+			text.append( buffer, static_cast< size_t >( got ) );
+		close( out[ 0 ] );
+		int status = 0;
+		if( spawned == 0 )
+			waitpid( pid, &status, 0 );
+		double firstUs = -1.0, secondUs = -1.0;
+		int folder = -1, logged = -1;
+		std::sscanf( text.c_str(), "first_us %lf\nsecond_us %lf\nfolder_after_construct %d\nlogged %d", &firstUs, &secondUs, &folder, &logged );
+		const bool ran = spawned == 0 && WIFEXITED( status ) && WEXITSTATUS( status ) == 0 && logged >= 0;
+		failures += report( ran && firstUs >= 0.0 && firstUs < kBudgetUs, "construct: '%s': the process's first constructor took %.0f us, the next %.0f us (budget %.0f us)",
+		                    name, firstUs, secondUs, kBudgetUs );
+		failures += report( ran && folder == 0, "construct: '%s': the log folder is %s after two constructors", name, folder == 1 ? "MADE" : "not made" );
+		failures += report( ran && logged == 1, "construct: '%s': the first line logged made it, after the build line (%s)", name, logged == 1 ? "yes" : "NO" );
+	}
+	nftw( base.c_str(), removeEntry, 16, FTW_DEPTH | FTW_PHYS );
+	return failures;
+}
+
+//---------------------------------------------------------------------------
+// --cache: the describing-function pass runs when something it reads moves,
+// and only then; whatever moved, the picture is a fresh session's.
+//---------------------------------------------------------------------------
+/// One frame, and whether the tables pass drew in it. Counted, not asked:
+/// the display draws W x H fragments and the tables pass 256 x 65, so a
+/// sample query round ProcessOpenGL tells them apart with no test hook.
+std::vector< float > frameCounted( Session& s, const std::vector< float >& picture, bool& tablesRan )
+{
+	GLuint query = 0;
+	glGenQueries( 1, &query );
+	glBeginQuery( GL_SAMPLES_PASSED, query );
+	const bool ok = s.render( picture );
+	glEndQuery( GL_SAMPLES_PASSED );
+	GLuint64 samples = 0;
+	glGetQueryObjectui64v( query, GL_QUERY_RESULT, &samples );
+	glDeleteQueries( 1, &query );
+	const GLuint64 display = static_cast< GLuint64 >( s.width ) * static_cast< GLuint64 >( s.height );
+	const GLuint64 pass    = static_cast< GLuint64 >( vchain::kTableY ) * static_cast< GLuint64 >( vchain::kTableA + 1 );
+	tablesRan              = samples == display + pass;
+	if( samples != display && samples != display + pass )
+	{
+		std::fprintf( stderr, "cache: %llu samples, neither %llu nor %llu\n", static_cast< unsigned long long >( samples ),
+		              static_cast< unsigned long long >( display ), static_cast< unsigned long long >( display + pass ) );
+		return {};
+	}
+	return ok ? s.readBackFloat() : std::vector< float >();
+}
+
+/// A fresh session at these settings: InitGL, one frame, DeInitGL. It has
+/// never drawn the pass before, so whatever it draws is drawn from scratch.
+std::vector< float > freshFrame( int W, int H, const std::vector< std::pair< std::string, float > >& knobs, const std::vector< float >& picture )
+{
+	Session s;
+	for( const auto& k : knobs )
+		set( s.plugin, k.first.c_str(), k.second );
+	if( !s.begin( W, H ) )
+		return {};
+	std::vector< float > out = s.through( picture );
+	s.end();
+	return out;
+}
+
+/// The tables pass -- 64 chain evaluations on each of 256 x 65 texels --
+/// depends on the Lut's rows and the library's uniforms only. Redrawn every
+/// draw, it cost 0.34-0.57 ms of an M4 Max's GPU and ~150 ms of Apple's
+/// software renderer per draw, for a result that moves only with the
+/// settings. So: over identical frames it runs once; a walk through every
+/// control, one at a time (each an input of the pass or not, through RGB
+/// and back, where the tables move while the pass is not drawn), is at
+/// every step the picture a fresh session draws at the same settings, bit
+/// for bit; and a step that moves only the display does not run it.
+///
+/// Bit for bit on a GPU. Apple's software renderer shades a corner of a
+/// long-lived session's picture (a 15 x 9 px block at the origin, colour
+/// only) up to one float ulp away from a fresh session's at the same
+/// settings, and does so WITHOUT the cache too: the pre-cache plugin gave
+/// the same 11 steps at the same 5.96e-8. So there, and only there, one ulp
+/// of 1.0 is allowed; a stale table is 1e-2 or more (the two mutants it was
+/// tried against: 0.0214 and 0.559).
+int runCache( int W, int H )
+{
+	int failures = 0;
+	const char* renderer   = std::getenv( "VATEST_RENDERER" );
+	const bool software    = renderer && std::string( renderer ) == "software";
+	const double tolerance = software ? kUlp1 : 0.0;
+	std::vector< float > picture = buildCard( W, H );
+	//Half-transparent on the right half: the alpha path too.
+	for( int y = 0; y < H; ++y )
+		for( int x = W / 2; x < W; ++x )
+			for( int c = 0; c < 4; ++c )
+				picture[ ( static_cast< size_t >( y ) * W + x ) * 4 + c ] *= 0.5f;
+
+	for( int signal = 1; signal <= 2; ++signal )
+	{
+		Session s;
+		set( s.plugin, "Signal", static_cast< float >( signal ) );
+		if( !s.begin( W, H ) )
+			return report( false, "cache: could not start the plugin" );
+		constexpr int kFrames = 8;
+		int ran               = 0;
+		bool same             = true;
+		std::vector< float > first;
+		for( int f = 0; f < kFrames; ++f )
+		{
+			bool tablesRan                 = false;
+			const std::vector< float > img = frameCounted( s, picture, tablesRan );
+			ran += tablesRan ? 1 : 0;
+			if( f == 0 )
+				first = img;
+			same = same && !img.empty() && img == first;
+		}
+		s.end();
+		failures += report( ran == 1 && same, "cache: %-9s %d identical frames: the tables pass ran on %d (want 1), every frame the first's: %s",
+		                    signal == 1 ? "Y/C," : "Composite,", kFrames, ran, same ? "yes" : "NO" );
+	}
+
+	//The walk. `display` marks a step that moves nothing the pass reads.
+	struct Step
+	{
+		std::vector< std::pair< std::string, float > > knobs;
+		bool display;
+	};
+	const Step steps[] = {
+		{ { { "Rest Level", 0.45f } }, false },
+		{ { { "Interstage", 0.62f } }, false },
+		{ { { "Mismatch", 0.3f } }, false },
+		{ { { "Stages", 3 } }, false },
+		{ { { "Preamp", model::k12AT7 } }, false },
+		{ { { "Drive", 0.55f } }, false },
+		{ { { "Bias", 0.35f } }, false },
+		{ { { "Power Stage", 1 } }, false },
+		{ { { "Power Valve", model::k300B } }, false },
+		{ { { "Master", 0.42f } }, false },
+		{ { { "Power Bias", 0.3f } }, false },
+		{ { { "Output", 1 } }, true },
+		{ { { "Polarity", 1 } }, true },
+		{ { { "Mix", 0.6f } }, true },
+		{ { { "Signal", 1 } }, true },
+		{ { { "Chroma Stages", 2 } }, false },
+		{ { { "Chroma Preamp", model::k12AX7 } }, false },
+		{ { { "Chroma Drive", 0.5f } }, false },
+		{ { { "Chroma Bias", 0.7f } }, false },
+		{ { { "Chroma Pwr Stage", 2 } }, false },
+		{ { { "Chroma Pwr Valve", model::k6L6GC } }, false },
+		{ { { "Chroma Master", 0.6f } }, false },
+		{ { { "Chroma Pwr Bias", 0.2f } }, false },
+		{ { { "Signal", 0 }, { "Preamp", model::k12AU7 }, { "Drive", 0.4f }, { "Chroma Bias", 0.4f } }, true },
+		{ { { "Signal", 2 } }, false },
+		{ { { "Show Curve", 1 } }, true },
+		{ { { "Stages", 0 } }, false },
+		{ { { "Power Stage", 0 } }, false },
+	};
+	std::vector< std::pair< std::string, float > > knobs = { { "Signal", 2 } };
+	Session walk;
+	set( walk.plugin, "Signal", 2 );
+	if( !walk.begin( W, H ) )
+		return report( false, "cache: could not start the walk" );
+	bool unusedRan = false;
+	frameCounted( walk, picture, unusedRan );
+	int matched = 0, displayQuiet = 0, displaySteps = 0, ran = 0;
+	double worst = 0.0;
+	std::string bad;
+	int index = 0;
+	for( const Step& step : steps )
+	{
+		++index;
+		for( const auto& k : step.knobs )
+		{
+			set( walk.plugin, k.first.c_str(), k.second );
+			knobs.push_back( k );
+		}
+		bool tablesRan                    = false;
+		const std::vector< float > img    = frameCounted( walk, picture, tablesRan );
+		const std::vector< float > fresh  = freshFrame( W, H, knobs, picture );
+		double diff                       = img.empty() || img.size() != fresh.size() ? 1.0 : 0.0;
+		for( size_t i = 0; diff < 1.0 && i < img.size(); ++i )
+			diff = std::max( diff, std::fabs( static_cast< double >( img[ i ] ) - fresh[ i ] ) );
+		worst = std::max( worst, diff );
+		ran += tablesRan ? 1 : 0;
+		if( diff <= tolerance )
+			++matched;
+		else
+			bad += ( bad.empty() ? "" : ", " ) + std::to_string( index ) + " (" + step.knobs.front().first + ")";
+		if( step.display )
+		{
+			++displaySteps;
+			displayQuiet += tablesRan ? 0 : 1;
+		}
+	}
+	walk.end();
+	const int count = static_cast< int >( sizeof( steps ) / sizeof( steps[ 0 ] ) );
+	failures += report( matched == count, "cache: a walk of %d steps through every control: %d are a fresh session's picture %s (worst %.3g)%s%s", count,
+	                    matched, software ? "to one ulp (software renderer)" : "bit for bit", worst, bad.empty() ? "" : " -- not: ", bad.c_str() );
+	failures += report( displayQuiet == displaySteps, "cache: the %d steps that move only the display did not run the tables pass: %d of %d (it ran on %d steps of %d)",
+	                    displaySteps, displayQuiet, displaySteps, ran, count );
+	return failures;
+}
+
+//---------------------------------------------------------------------------
 int runChecks( const std::vector< std::string >& checks, int W, int H, int perturb, bool allowNoGL )
 {
 	//The checks with no GL first; a context only if a rendering one asks.
@@ -2541,6 +3196,8 @@ int runChecks( const std::vector< std::string >& checks, int W, int H, int pertu
 			runModel( perturb );
 		else if( check == "--names" )
 			runNames();
+		else if( check == "--construct" )
+			runConstruct();
 		else if( check == "--negative-offline" )
 		{
 			runNegativeOffline();
@@ -2594,6 +3251,10 @@ int runChecks( const std::vector< std::string >& checks, int W, int H, int pertu
 					runReference( W, H, perturb );
 				else if( check == "--curve" )
 					runCurve( W, H, perturb );
+				else if( check == "--glstate" )
+					runGLState( W, H );
+				else if( check == "--cache" )
+					runCache( W, H );
 				else if( check == "--negative" )
 					runNegative( W, H );
 				else
@@ -2621,7 +3282,9 @@ struct BenchResult
 	double gpu = -1.0, cpu = -1.0;
 };
 
-BenchResult benchAt( const std::vector< std::string >& settings, int width, int height, int frames )
+/// `moving`, when named, is a slider nudged between two values on every
+/// frame, so whatever it feeds is redrawn every frame.
+BenchResult benchAt( const std::vector< std::string >& settings, int width, int height, int frames, const char* moving = nullptr )
 {
 	BenchResult result;
 	Session session;
@@ -2644,8 +3307,12 @@ BenchResult benchAt( const std::vector< std::string >& settings, int width, int 
 	glGenQueries( frames, queries.data() );
 	std::vector< double > cpu;
 	unsigned char pixel[ 4 ];
+	const int movingIndex = moving ? indexOfParameter( session.plugin, moving ) : -1;
+	const float movingAt  = movingIndex >= 0 ? session.plugin.GetFloatParameter( static_cast< unsigned int >( movingIndex ) ) : 0.0f;
 	for( int i = 0; i < frames; ++i )
 	{
+		if( movingIndex >= 0 )
+			session.plugin.SetFloatParameter( static_cast< unsigned int >( movingIndex ), movingAt + ( i % 2 ? 0.01f : 0.0f ) );
 		glBeginQuery( GL_TIME_ELAPSED, queries[ static_cast< size_t >( i ) ] );
 		const auto start = std::chrono::steady_clock::now();
 		session.renderUploaded();
@@ -2679,7 +3346,7 @@ int runBench( const std::vector< std::string >& settings, int frames )
 	};
 	const Size sizes[] = { { "1280x720 ", 1280, 720 }, { "1920x1080", 1920, 1080 }, { "3840x2160", 3840, 2160 } };
 	std::printf( "median of %d frames after a warm-up: GPU time of the plugin's passes (timer query), CPU time in ProcessOpenGL\n\n", frames );
-	std::printf( "resolution   defaults (GPU / CPU)   4 stages + PP x3     Y/C, 4 chroma stages   Composite\n" );
+	std::printf( "resolution   defaults (GPU / CPU)   4 stages + PP x3     Y/C, 4 chroma stages   Composite            Composite, Rest moving\n" );
 	std::vector< std::string > heavy = settings;
 	for( const char* s : { "Stages=4", "Mismatch=0.4", "Power Stage=2" } )
 		heavy.push_back( s );
@@ -2694,14 +3361,17 @@ int runBench( const std::vector< std::string >& settings, int frames )
 		const BenchResult b = benchAt( heavy, size.width, size.height, frames );
 		const BenchResult c = benchAt( yc, size.width, size.height, frames );
 		const BenchResult d = benchAt( composite, size.width, size.height, frames );
-		std::printf( "%s    %6.3f / %5.3f ms    %6.3f / %5.3f ms    %6.3f / %5.3f ms    %6.3f / %5.3f ms\n", size.name, a.gpu, a.cpu, b.gpu, b.cpu,
-		             c.gpu, c.cpu, d.gpu, d.cpu );
+		const BenchResult e = benchAt( composite, size.width, size.height, frames, "Rest Level" );
+		std::printf( "%s    %6.3f / %5.3f ms    %6.3f / %5.3f ms    %6.3f / %5.3f ms    %6.3f / %5.3f ms    %6.3f / %5.3f ms\n", size.name, a.gpu, a.cpu,
+		             b.gpu, b.cpu, c.gpu, c.cpu, d.gpu, d.cpu, e.gpu, e.cpu );
 	}
 	std::printf( "\nEach frame: the display pass (every channel through its chain of table\n"
-	             "lookups), plus in Y/C and Composite a 256 x 65 describing-function pass and,\n"
-	             "on the CPU, the normalisation's few dozen chain evaluations. Tables are\n"
-	             "solved on the CPU only when a setting they depend on moves: not in these\n"
-	             "figures, which hold the settings still.\n" );
+	             "lookups) and, on the CPU, the normalisation's few dozen chain evaluations.\n"
+	             "In Y/C and Composite a 256 x 65 describing-function pass too, but only on a\n"
+	             "frame where something it reads moved: the last column moves Rest Level\n"
+	             "every frame, so it is that pass's cost while a slider is dragged. Tables\n"
+	             "are solved on the CPU only when a setting they depend on moves: not in\n"
+	             "these figures (Rest Level is a uniform).\n" );
 	return 0;
 }
 
@@ -2842,12 +3512,15 @@ void usage()
 		"  --identity          no valves is a wire; a whisper of drive is the input; Mix 0; alpha\n"
 		"  --reference         every pixel against the CPU's run of the same tables, and those against the model\n"
 		"  --curve             Show Curve draws the curve the picture follows\n"
+		"  --glstate           InitGL, two frames and DeInitGL leave a dirty host's GL state as found, and draw what a clean host gets\n"
+		"  --cache             the describing-function pass runs only when something it reads moves; every picture a fresh session's\n"
 		"  --negative          every check above can fail\n"
 		"  --perturb BITS      run the checks verbosely against a perturbed model (bits in Valves.h)\n"
 		"\n"
 		"  checks that need no GL:\n"
 		"  --model             the plugin's valves, solvers, tables and control laws against the statements\n"
 		"  --names             nothing the host will silently truncate; the host reads SW Valve / VA01\n"
+		"  --construct         the process's first constructor takes microseconds and touches no disk\n"
 		"  --offline           both, and their negative controls; says loudly what it skipped. For CI.\n"
 		"  --allow-no-gl       with the rendering checks: SKIP loudly, not FAIL, when no GL 4.1 context exists\n"
 		"\n"
@@ -2878,8 +3551,12 @@ int main( int argc, char** argv )
 	std::vector< std::string > checks;
 
 	const std::set< std::string > rendered = { "--gain", "--knee", "--harmonics", "--crossover", "--hue", "--dg",
-		                                       "--polarity", "--identity", "--reference", "--curve", "--negative" };
-	const std::set< std::string > offline  = { "--model", "--names", "--negative-offline" };
+		                                       "--polarity", "--identity", "--reference", "--curve", "--negative", "--glstate", "--cache" };
+	const std::set< std::string > offline  = { "--model", "--names", "--negative-offline", "--construct" };
+
+	//--construct's child: nothing may run before its constructor.
+	if( argc == 3 && std::string( argv[ 1 ] ) == "--construct-probe" )
+		return runConstructProbe( argv[ 2 ] );
 
 	for( int i = 1; i < argc; ++i )
 	{

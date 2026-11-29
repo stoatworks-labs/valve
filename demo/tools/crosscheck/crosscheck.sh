@@ -51,7 +51,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 plugin_sources=( "$REPO/source/Valve.cpp" "$REPO/source/Valves.cpp" "$REPO/source/Chain.cpp" "$REPO/source/Controls.cpp"
-                 "$REPO/source/Shaders.cpp" "$REPO/source/PassBuffer.cpp" "$REPO/source/Diag.cpp"
+                 "$REPO/source/Shaders.cpp" "$REPO/source/PassBuffer.cpp" "$REPO/source/Diag.cpp" "$HERE/arena_presets_stub.cpp"
                  "$REPO/external/ffgl/source/lib/FFGLSDK.cpp" )
 flags=( -std=c++17 -O3 -DGL_SILENCE_DEPRECATION -I "$REPO/source" -I "$REPO/external/ffgl/source/lib"
         -framework OpenGL -framework AppKit -w )

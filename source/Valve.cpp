@@ -1,7 +1,10 @@
 #include "Valve.h"
 
+#include "ArenaPresets.h"
+
 #include "Controls.h"
 #include "Diag.h"
+#include "GLState.h"
 #include "Shaders.h"
 
 //FFGLSDK.h includes every other scoped binding and omits this one (SDK
@@ -10,6 +13,7 @@
 #include <ffglex/FFGLScopedFBOBinding.h>
 
 #include <cmath>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -69,6 +73,18 @@ static_assert( Valve::PT_OUTPUT - Valve::PT_C_STAGES == kChainControls, "the chr
 } // namespace
 
 //---------------------------------------------------------------------------
+namespace
+{
+// The preset installer logs once, from the first constructor in Resolume, which
+// can come before InitGL has opened the log: open it here (idempotent, and
+// mkdir(2) rather than a shell) rather than lose the line.
+void presetLog( const std::string& message )
+{
+	valvefx::diag::init();
+	valvefx::diag::info( message );
+}
+} // namespace
+
 Valve::Valve()
 {
 	SetMinInputs( 1 );
@@ -155,6 +171,10 @@ Valve::Valve()
 
 	FFGLLog::LogToHost( "Created Valve effect" );
 	diag::init();
+
+	// Resolume's own preset menu: write the bundled presets into its preset
+	// folder before Arena reads it. Once per process; nothing outside Resolume.
+	stoatworks::arena_presets::installBundled( &presetLog );
 }
 
 void Valve::declareChain( FFUInt32 first, const char* prefix )
@@ -225,6 +245,11 @@ chain::Settings Valve::currentSettings() const
 //---------------------------------------------------------------------------
 FFResult Valve::InitGL( const FFGLViewportStruct* vp )
 {
+	//FFGLScreenQuad::Initialise leaves the vertex array and GL_ARRAY_BUFFER at
+	//0, and the table's allocation binds on the host's active unit and reads
+	//through its unpack state: the host's are put back (GLState.h).
+	HostGLState hostState;
+
 	diag::info( std::string( "GL vendor=" ) + glStringOrUnknown( GL_VENDOR ) + " renderer=" + glStringOrUnknown( GL_RENDERER )
 	            + " version=" + glStringOrUnknown( GL_VERSION ) );
 
@@ -269,53 +294,70 @@ FFResult Valve::InitGL( const FFGLViewportStruct* vp )
 	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
 	glBindTexture( GL_TEXTURE_2D, 0 );
 
-	//A new context has an empty texture: every table goes up again.
-	tables      = chain::Tables();
-	lutUploaded = false;
+	//A new context has an empty texture: every table goes up again, and the
+	//describing functions are drawn again.
+	tables         = chain::Tables();
+	lutUploaded    = false;
+	describedValid = false;
 
 	diag::info( "initialised" );
 	return CFFGLPlugin::InitGL( vp );
 }
 
 //---------------------------------------------------------------------------
-void Valve::setLibrary( GLuint program, const chain::Settings& s )
+Valve::Library Valve::library( const chain::Settings& s ) const
 {
-	//FFGLShader::Set has no array overload. The program is bound by the
-	//caller's ScopedShaderBinding.
-	float warps[ chain::kRows * 3 ];
+	//Value-initialised, so two of them compare by their bytes alone.
+	Library l = {};
 	for( int r = 0; r < chain::kRows; ++r )
 	{
 		const chain::WarpF w = tables.RowWarp( r );
-		warps[ r * 3 + 0 ]   = w.c;
-		warps[ r * 3 + 1 ]   = w.w;
-		warps[ r * 3 + 2 ]   = w.invDu;
+		l.warps[ r * 3 + 0 ] = w.c;
+		l.warps[ r * 3 + 1 ] = w.w;
+		l.warps[ r * 3 + 2 ] = w.invDu;
 	}
-	GLint rowOf[ chain::kChains * chain::kChannels ];
 	for( int c = 0; c < chain::kChains; ++c )
 		for( int ch = 0; ch < chain::kChannels; ++ch )
-			rowOf[ c * chain::kChannels + ch ] = tables.RowBase( c, ch );
+			l.rowOf[ c * chain::kChannels + ch ] = tables.RowBase( c, ch );
 
-	GLint stagesOf[ chain::kChains ], powerOf[ chain::kChains ];
-	float driveOf[ chain::kChains ], masterOf[ chain::kChains ], vgqOf[ chain::kChains ];
 	for( int c = 0; c < chain::kChains; ++c )
 	{
 		const chain::ChainSettings& cs = s.chain[ static_cast< size_t >( c ) ];
-		stagesOf[ c ] = cs.stages;
-		powerOf[ c ]  = static_cast< GLint >( cs.power );
-		driveOf[ c ]  = static_cast< float >( cs.drive );
-		masterOf[ c ] = static_cast< float >( cs.master );
-		vgqOf[ c ]    = static_cast< float >( tables.Vgq( c ) );
+		l.stagesOf[ c ] = cs.stages;
+		l.powerOf[ c ]  = static_cast< GLint >( cs.power );
+		l.driveOf[ c ]  = static_cast< float >( cs.drive );
+		l.masterOf[ c ] = static_cast< float >( cs.master );
+		l.vgqOf[ c ]    = static_cast< float >( tables.Vgq( c ) );
 	}
+	l.interstage = static_cast< float >( s.interstage );
+	l.rest       = static_cast< float >( s.rest );
+	return l;
+}
 
-	glUniform3fv( glGetUniformLocation( program, "WarpOf" ), chain::kRows, warps );
-	glUniform1iv( glGetUniformLocation( program, "RowOf" ), chain::kChains * chain::kChannels, rowOf );
-	glUniform1iv( glGetUniformLocation( program, "StagesOf" ), chain::kChains, stagesOf );
-	glUniform1iv( glGetUniformLocation( program, "PowerOf" ), chain::kChains, powerOf );
-	glUniform1fv( glGetUniformLocation( program, "DriveOf" ), chain::kChains, driveOf );
-	glUniform1fv( glGetUniformLocation( program, "MasterOf" ), chain::kChains, masterOf );
-	glUniform1fv( glGetUniformLocation( program, "VgqOf" ), chain::kChains, vgqOf );
-	glUniform1f( glGetUniformLocation( program, "Interstage" ), static_cast< float >( s.interstage ) );
-	glUniform1f( glGetUniformLocation( program, "Rest" ), static_cast< float >( s.rest ) );
+bool Valve::Library::operator==( const Library& o ) const
+{
+	//Bit for bit: what was uploaded, not what compares equal as a number.
+	//A -0 against a +0 only costs one redraw; a NaN redraws every frame.
+	//Every member is four bytes, so there is no padding for memcmp to read.
+	static_assert( sizeof( Library )
+	                   == sizeof( float ) * ( chain::kRows * 3 + chain::kChains * chain::kChannels + 5 * chain::kChains + 2 ),
+	               "Library has padding: compare it member by member" );
+	return std::memcmp( this, &o, sizeof( Library ) ) == 0;
+}
+
+void Valve::setLibrary( GLuint program, const Library& l )
+{
+	//FFGLShader::Set has no array overload. The program is bound by the
+	//caller's ScopedShaderBinding.
+	glUniform3fv( glGetUniformLocation( program, "WarpOf" ), chain::kRows, l.warps );
+	glUniform1iv( glGetUniformLocation( program, "RowOf" ), chain::kChains * chain::kChannels, l.rowOf );
+	glUniform1iv( glGetUniformLocation( program, "StagesOf" ), chain::kChains, l.stagesOf );
+	glUniform1iv( glGetUniformLocation( program, "PowerOf" ), chain::kChains, l.powerOf );
+	glUniform1fv( glGetUniformLocation( program, "DriveOf" ), chain::kChains, l.driveOf );
+	glUniform1fv( glGetUniformLocation( program, "MasterOf" ), chain::kChains, l.masterOf );
+	glUniform1fv( glGetUniformLocation( program, "VgqOf" ), chain::kChains, l.vgqOf );
+	glUniform1f( glGetUniformLocation( program, "Interstage" ), l.interstage );
+	glUniform1f( glGetUniformLocation( program, "Rest" ), l.rest );
 }
 
 //---------------------------------------------------------------------------
@@ -327,6 +369,11 @@ FFResult Valve::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	const FFGLTextureStruct& picture = *pGL->inputTextures[ 0 ];
 	if( picture.Width == 0 || picture.Height == 0 )
 		return FF_FAIL;
+
+	//The host's GL state, put back on every way out; blend, depth, cull and
+	//scissor off and no unpack buffer while the passes draw (GLState.h).
+	//First, so it outlives every Scoped*.
+	HostGLState hostState;
 
 	//The host's viewport, before anything of ours changes it:
 	//ScopedFBOBinding restores the framebuffer binding and only that.
@@ -357,8 +404,11 @@ FFResult Valve::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		}
 		glBindTexture( GL_TEXTURE_2D, 0 );
 		lutUploaded = true;
+		//The tables pass reads every row through Lut.
+		describedValid = false;
 	}
 	norm = chain::Normalise( tables, signal, output, asWired );
+	const Library lib = library( settings );
 
 	//---------------------------------------------------------------------
 	// 2. Buffers. Every allocation happens here, before anything binds a
@@ -369,6 +419,10 @@ FFResult Valve::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	//real texture on the unit its Tables sampler names. An unbound sampler
 	//is legal GL and a warning in Apple's driver log on every frame.
 	const bool needTables = signal != chain::Signal::RGB;
+	//Its size never changes, so it is allocated (and cleared) only on the
+	//first frame after InitGL.
+	if( !describing.IsValid() )
+		describedValid = false;
 	if( !describing.Ensure( chain::kTableY, chain::kTableA + 1, GL_RGBA32F, PassBuffer::Sampling::Nearest ) )
 	{
 		diag::error( "could not allocate the 256 x 65 describing-function table" );
@@ -376,9 +430,14 @@ FFResult Valve::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	}
 
 	//---------------------------------------------------------------------
-	// 3. The chroma's describing functions, when the signal has a chroma.
+	// 3. The chroma's describing functions, when the signal has a chroma --
+	//    and only when something they read has moved since they were drawn:
+	//    a table row, or a uniform of the library. The pass is 64 chain
+	//    evaluations a texel, 16,640 texels: on its own it cost as much as
+	//    the rest of a Composite frame several times over (`vatest --cache`),
+	//    on every draw, for a result that only moves with the settings.
 	//---------------------------------------------------------------------
-	if( needTables )
+	if( needTables && !( describedValid && lib == described ) )
 	{
 		ScopedFBOBinding fbo( describing.GetGLID(), ScopedFBOBinding::RB_REVERT );
 		describing.ResizeViewPort();
@@ -386,10 +445,12 @@ FFResult Valve::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		ScopedSamplerActivation s1( 1 );
 		Scoped2DTextureBinding lut( lutTexture );
 		tablesShader.Set( "Lut", 1 );
-		setLibrary( tablesShader.GetGLID(), settings );
+		setLibrary( tablesShader.GetGLID(), lib );
 		glUniform1fv( glGetUniformLocation( tablesShader.GetGLID(), "Cosines" ), chain::kTaps, chain::CosTable().data() );
 		tablesShader.Set( "Reach", static_cast< float >( chain::ChromaReach() ) );
 		quad.Draw();
+		described      = lib;
+		describedValid = true;
 	}
 
 	//---------------------------------------------------------------------
@@ -417,7 +478,7 @@ FFResult Valve::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		displayShader.Set( "VpY", hostViewport[ 1 ] );
 		displayShader.Set( "VpW", hostViewport[ 2 ] );
 		displayShader.Set( "VpH", hostViewport[ 3 ] );
-		setLibrary( program, settings );
+		setLibrary( program, lib );
 
 		displayShader.Set( "Mode", static_cast< int >( signal ) );
 		displayShader.Set( "Offset", static_cast< float >( norm.offset ) );
@@ -440,14 +501,16 @@ FFResult Valve::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 //---------------------------------------------------------------------------
 FFResult Valve::DeInitGL()
 {
+	HostGLState hostState;
 	tablesShader.FreeGLResources();
 	displayShader.FreeGLResources();
 	quad.Release();
 	describing.Destroy();
 	if( lutTexture != 0 )
 		glDeleteTextures( 1, &lutTexture );
-	lutTexture  = 0;
-	lutUploaded = false;
+	lutTexture     = 0;
+	lutUploaded    = false;
+	describedValid = false;
 	return FF_SUCCESS;
 }
 

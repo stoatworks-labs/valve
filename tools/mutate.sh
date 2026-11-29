@@ -24,6 +24,8 @@ MUTANTS=(
 	"source/Valves.cpp|value            = x - q4 * ( c1.ip - c2.ip );|value            = x - q4 * ( c1.ip + c2.ip );|--crossover|C++: the push-pull primary carries the SUM of the currents, - -> +"
 	"source/Valves.cpp|return open * rgi / ( rgi + source );|return open * rgi / ( rgi - source );|--knee|C++: the conducting grid's divider has the wrong sign, + -> -"
 	"source/Chain.cpp|warp.w             = knee / std::sinh( j * warp.du );|warp.w             = knee * std::sinh( j * warp.du );|--model|C++: the knee no longer on a node, / -> *"
+	"source/Valve.cpp|return std::memcmp( this, &o, sizeof( Library ) ) == 0;|return std::memcmp( this, &o, sizeof( Library ) ) != 0;|--cache|C++: the tables pass's key compares unequal when equal, = -> !"
+	"source/GLState.h|static constexpr GLint kUnits = 3;|static constexpr GLint kUnits = 2;|--glstate|C++: the host's texture on unit 2 not given back, 3 -> 2"
 )
 
 caught=0

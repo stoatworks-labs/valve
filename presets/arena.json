@@ -1,0 +1,180 @@
+{
+  "SW Valve": {
+    "kind": "effect",
+    "uid": "VA01",
+    "keep": [
+      "Opacity",
+      "Rest Level",
+      "Mix",
+      "Show Curve"
+    ],
+    "presets": [
+      {
+        "name": "Warm Tube",
+        "params": {
+          "Signal": "RGB",
+          "Interstage": 0.5,
+          "Mismatch": 0.0,
+          "Stages": 2,
+          "Preamp": "12AX7",
+          "Drive": 0.3951,
+          "Bias": 0.5,
+          "Power Stage": "Push-pull",
+          "Power Valve": "EL34",
+          "Master": 0.3693,
+          "Power Bias": 0.6842,
+          "Output": "Fit",
+          "Polarity": "Corrected"
+        },
+        "leave": [
+          "Chroma Stages",
+          "Chroma Preamp",
+          "Chroma Drive",
+          "Chroma Bias",
+          "Chroma Pwr Stage",
+          "Chroma Pwr Valve",
+          "Chroma Master",
+          "Chroma Pwr Bias"
+        ]
+      },
+      {
+        "name": "High-Gain Fuzz",
+        "params": {
+          "Signal": "RGB",
+          "Interstage": 0.5,
+          "Mismatch": 0.0,
+          "Stages": 4,
+          "Preamp": "12AX7",
+          "Drive": 0.3282,
+          "Bias": 0.5,
+          "Power Stage": "Push-pull",
+          "Power Valve": "EL34",
+          "Master": 0.3693,
+          "Power Bias": 0.6842,
+          "Output": "Fit",
+          "Polarity": "Corrected"
+        },
+        "leave": [
+          "Chroma Stages",
+          "Chroma Preamp",
+          "Chroma Drive",
+          "Chroma Bias",
+          "Chroma Pwr Stage",
+          "Chroma Pwr Valve",
+          "Chroma Master",
+          "Chroma Pwr Bias"
+        ]
+      },
+      {
+        "name": "Crossover Notch",
+        "params": {
+          "Signal": "RGB",
+          "Interstage": 0.5,
+          "Mismatch": 0.0,
+          "Stages": 0,
+          "Preamp": "12AX7",
+          "Drive": 0.8545,
+          "Bias": 0.5,
+          "Power Stage": "Push-pull",
+          "Power Valve": "EL34",
+          "Master": 0.3693,
+          "Power Bias": 0.0,
+          "Output": "Fit",
+          "Polarity": "Corrected"
+        },
+        "leave": [
+          "Chroma Stages",
+          "Chroma Preamp",
+          "Chroma Drive",
+          "Chroma Bias",
+          "Chroma Pwr Stage",
+          "Chroma Pwr Valve",
+          "Chroma Master",
+          "Chroma Pwr Bias"
+        ]
+      },
+      {
+        "name": "Hue-Kept Saturation",
+        "params": {
+          "Signal": "Y/C",
+          "Interstage": 0.5,
+          "Mismatch": 0.0,
+          "Stages": 2,
+          "Preamp": "12AX7",
+          "Drive": 0.462,
+          "Bias": 0.5,
+          "Power Stage": "Push-pull",
+          "Power Valve": "EL34",
+          "Master": 0.3693,
+          "Power Bias": 0.6842,
+          "Output": "Fit",
+          "Polarity": "Corrected",
+          "Chroma Stages": 2,
+          "Chroma Preamp": "12AX7",
+          "Chroma Drive": 0.5505,
+          "Chroma Bias": 0.5,
+          "Chroma Pwr Stage": "Off",
+          "Chroma Pwr Valve": "EL34",
+          "Chroma Master": 0.5,
+          "Chroma Pwr Bias": 0.6842
+        }
+      },
+      {
+        "name": "Composite Overdrive",
+        "params": {
+          "Signal": "Composite",
+          "Interstage": 0.5,
+          "Mismatch": 0.0,
+          "Stages": 2,
+          "Preamp": "12AX7",
+          "Drive": 0.5113,
+          "Bias": 0.5,
+          "Power Stage": "Push-pull",
+          "Power Valve": "EL34",
+          "Master": 0.3693,
+          "Power Bias": 0.6842,
+          "Output": "Fit",
+          "Polarity": "Corrected"
+        },
+        "leave": [
+          "Chroma Stages",
+          "Chroma Preamp",
+          "Chroma Drive",
+          "Chroma Bias",
+          "Chroma Pwr Stage",
+          "Chroma Pwr Valve",
+          "Chroma Master",
+          "Chroma Pwr Bias"
+        ]
+      },
+      {
+        "name": "Tired Valves",
+        "params": {
+          "Signal": "RGB",
+          "Interstage": 0.5,
+          "Mismatch": 1.0,
+          "Stages": 2,
+          "Preamp": "12AX7",
+          "Drive": 0.5505,
+          "Bias": 0.5,
+          "Power Stage": "Push-pull",
+          "Power Valve": "EL34",
+          "Master": 0.3693,
+          "Power Bias": 0.6842,
+          "Output": "Fit",
+          "Polarity": "Corrected"
+        },
+        "leave": [
+          "Chroma Stages",
+          "Chroma Preamp",
+          "Chroma Drive",
+          "Chroma Bias",
+          "Chroma Pwr Stage",
+          "Chroma Pwr Valve",
+          "Chroma Master",
+          "Chroma Pwr Bias"
+        ]
+      }
+    ]
+  }
+}

@@ -29,8 +29,12 @@
 
 	**Two processors.** The CPU solves each stage's curve in double, once per
 	settings change, into a table (`Chain.h`); the GPU only looks up, scales
-	and adds (`Shaders.h`). Nothing carries across frames: a valve chain is
-	memoryless. See AGENTS.md for the traps and what is verified.
+	and adds (`Shaders.h`). No frame's picture depends on an earlier frame's:
+	a valve chain is memoryless. What is kept between frames is a cache of
+	what the settings alone decide -- the tables, and in Y/C and Composite
+	the describing functions, drawn again only when something they read
+	moves (`vatest --cache`). See AGENTS.md for the traps and what is
+	verified.
 */
 class Valve : public CFFGLPlugin
 {
@@ -121,9 +125,28 @@ public:
 	};
 
 private:
+	/// Every uniform the GLSL library (`kLibrary`) reads, as a frame sets it.
+	/// With the Lut texture's rows and two constants, the tables pass's whole
+	/// input.
+	struct Library
+	{
+		float warps[ valvefx::chain::kRows * 3 ];
+		GLint rowOf[ valvefx::chain::kChains * valvefx::chain::kChannels ];
+		GLint stagesOf[ valvefx::chain::kChains ];
+		GLint powerOf[ valvefx::chain::kChains ];
+		float driveOf[ valvefx::chain::kChains ];
+		float masterOf[ valvefx::chain::kChains ];
+		float vgqOf[ valvefx::chain::kChains ];
+		float interstage;
+		float rest;
+
+		bool operator==( const Library& o ) const;
+	};
+
 	valvefx::chain::Settings currentSettings() const;
 	void declareChain( FFUInt32 first, const char* prefix );
-	void setLibrary( GLuint program, const valvefx::chain::Settings& s );
+	Library library( const valvefx::chain::Settings& s ) const;
+	static void setLibrary( GLuint program, const Library& l );
 
 	ffglex::FFGLShader tablesShader;
 	ffglex::FFGLShader displayShader;
@@ -135,6 +158,11 @@ private:
 	valvefx::chain::Tables tables;
 	valvefx::chain::Norm norm;
 	bool lutUploaded = false;
+
+	/// What the describing-function buffer was last drawn from. It is drawn
+	/// again only when the library moves or a table row is uploaded.
+	Library described   = {};
+	bool describedValid = false;
 
 	int perturb = 0;
 

@@ -28,6 +28,9 @@
 #                               line against the harness's own solves, the
 #                               tables' geometry, the control laws
 #                   --names     the host reads SW Valve / VA01 / effect
+#                   --construct the process's first constructor takes
+#                               microseconds and touches no disk (a child
+#                               process, a plain and a quoted log folder)
 #   physics       every rendering check, at TWO rasters: 320x180, which is
 #                 what CI renders at, and 1280x720. Each is measured out of
 #                 the picture:
@@ -43,6 +46,13 @@
 #                   --dg        Composite: chroma gain follows f1( Y )
 #                   --polarity, --identity, --reference, --curve
 #                   --negative  every physics check FAILS on a perturbed model
+#                   --glstate   InitGL, two frames and DeInitGL leave a dirty
+#                               host's GL state as found (bindings on four
+#                               units, an unpack buffer, blend, scissor,
+#                               cull), and draw what a clean host gets
+#                   --cache     the describing-function pass runs only when
+#                               something it reads moves, and a walk through
+#                               every control is a fresh session's picture
 #   software      the same checks on Apple's software renderer at 320x180: the
 #                 other rasteriser this Mac has.
 #   mutants       one character of the shipped GLSL and C++ at a time; each
@@ -166,7 +176,7 @@ fi
 
 #---------------------------------------------------------------------------
 step "offline (no GL)"
-for check in model names negative-offline; do
+for check in model names negative-offline construct; do
 	if out=$("$VATEST" --$check 2>&1); then
 		summary=$( printf '%s\n' "$out" | grep -E '^negative:' | tail -1 )
 		[ -n "$summary" ] || summary="$( printf '%s\n' "$out" | grep -cE ' ok$' ) checks ok"
@@ -179,7 +189,7 @@ done
 
 physics() {
 	local size="$1" label="$2"
-	for check in gain knee harmonics crossover hue dg polarity identity reference curve negative; do
+	for check in gain knee harmonics crossover hue dg polarity identity reference curve negative glstate cache; do
 		if out=$("$VATEST" --$check --size "$size" 2>&1); then
 			pass "$label --$check: $( printf '%s\n' "$out" | grep -E 'checks,' | tail -1 )"
 		else
@@ -324,6 +334,22 @@ if [ "$(uname)" = "Darwin" ] && [ -d "$BUNDLE" ]; then
 	else
 		printf '   skipped: oxbow not built at %s\n' "$OXBOW"
 	fi
+fi
+
+# ---------------------------------------------------------------------------
+# Arena presets: the XML compiled into the plugin (presets/arena/**.xml) must be
+# what presets/arena.json says, built by the fleet kit in
+# stoatworks-backend/resolume-presets. The kit lives outside this repo, so a
+# machine without the backend checkout skips the check.
+# ---------------------------------------------------------------------------
+step "Arena presets"
+KIT="${ARENA_PRESETS_KIT:-$HOME/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py}"
+if [[ ! -f "$KIT" ]]; then
+	printf '   skipped: no kit at %s -- presets/arena/**.xml is UNCHECKED\n' "$KIT"
+elif python3 "$KIT" build . --check >/dev/null 2>&1; then
+	pass "presets/arena/**.xml agrees with presets/arena.json"
+else
+	fail "presets/arena/**.xml is stale: run $KIT build ."
 fi
 
 printf '\n'

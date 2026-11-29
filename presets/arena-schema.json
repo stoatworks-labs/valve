@@ -1,0 +1,270 @@
+{
+  "SW Valve": {
+    "uid": "VA01",
+    "kind": "effect",
+    "harvested_from": "Arena 7.29.0",
+    "params": [
+      {
+        "name": "Opacity",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0,
+        "drywet": true
+      },
+      {
+        "name": "Signal",
+        "type": "choice",
+        "options": [
+          "RGB",
+          "Y/C",
+          "Composite"
+        ],
+        "default": "RGB",
+        "values": [
+          0.0,
+          1.0,
+          2.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Rest Level",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.30000001192092896
+      },
+      {
+        "name": "Interstage",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Mismatch",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Stages",
+        "type": "range",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 2.0
+      },
+      {
+        "name": "Preamp",
+        "type": "choice",
+        "options": [
+          "12AX7",
+          "12AT7",
+          "12AU7",
+          "6DJ8"
+        ],
+        "default": "12AX7",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Drive",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.4620402753353119
+      },
+      {
+        "name": "Bias",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Power Stage",
+        "type": "choice",
+        "options": [
+          "Off",
+          "Single-ended",
+          "Push-pull"
+        ],
+        "default": "Push-pull",
+        "values": [
+          0.0,
+          1.0,
+          2.0
+        ],
+        "default_value": 2.0
+      },
+      {
+        "name": "Power Valve",
+        "type": "choice",
+        "options": [
+          "EL34",
+          "6L6GC",
+          "KT88",
+          "300B"
+        ],
+        "default": "EL34",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Master",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.36928030848503113
+      },
+      {
+        "name": "Power Bias",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.6842105388641357
+      },
+      {
+        "name": "Chroma Stages",
+        "type": "range",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 1.0
+      },
+      {
+        "name": "Chroma Preamp",
+        "type": "choice",
+        "options": [
+          "12AX7",
+          "12AT7",
+          "12AU7",
+          "6DJ8"
+        ],
+        "default": "12AU7",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0
+        ],
+        "default_value": 2.0
+      },
+      {
+        "name": "Chroma Drive",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.6666666865348816
+      },
+      {
+        "name": "Chroma Bias",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Chroma Pwr Stage",
+        "type": "choice",
+        "options": [
+          "Off",
+          "Single-ended",
+          "Push-pull"
+        ],
+        "default": "Off",
+        "values": [
+          0.0,
+          1.0,
+          2.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Chroma Pwr Valve",
+        "type": "choice",
+        "options": [
+          "EL34",
+          "6L6GC",
+          "KT88",
+          "300B"
+        ],
+        "default": "EL34",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Chroma Master",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Chroma Pwr Bias",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.6842105388641357
+      },
+      {
+        "name": "Output",
+        "type": "choice",
+        "options": [
+          "Fit",
+          "Unity",
+          "Plate"
+        ],
+        "default": "Fit",
+        "values": [
+          0.0,
+          1.0,
+          2.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Polarity",
+        "type": "choice",
+        "options": [
+          "Corrected",
+          "As Wired"
+        ],
+        "default": "Corrected",
+        "values": [
+          0.0,
+          1.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Show Curve",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "name": "Mix",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0
+      }
+    ]
+  }
+}

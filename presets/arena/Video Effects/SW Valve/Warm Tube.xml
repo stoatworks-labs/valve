@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<Preset name="Warm Tube" uniqueId="VA01" className="SW Valve">
+  <versionInfo name="Resolume Arena" majorVersion="7" minorVersion="29" microVersion="0" revision="33052"/>
+  <RenderPass name="SW Valve" type="DryWetEffect" uniqueTypeId="VA01" uniqueId="4968878696586" baseType="DryWetEffect">
+    <Params name="Params">
+    </Params>
+    <RenderPass name="SW Valve" type="FFGLEffect" uniqueTypeId="VA01" uniqueId="6103068296272" baseType="Effect" dwType="Effect">
+      <Params name="Params">
+        <ParamChoice name="Signal" T="FLOAT" default="0" value="0" storeChoices="0"/>
+        <ParamRange name="Interstage" T="DOUBLE" default="0.5" value="0.5">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Mismatch" T="DOUBLE" default="0" value="0">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Stages" T="DOUBLE" default="2" value="2">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamChoice name="Preamp" T="FLOAT" default="0" value="0" storeChoices="0"/>
+        <ParamRange name="Drive" T="DOUBLE" default="0.4620402753353119" value="0.3951">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Bias" T="DOUBLE" default="0.5" value="0.5">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamChoice name="Power Stage" T="FLOAT" default="2" value="2" storeChoices="0"/>
+        <ParamChoice name="Power Valve" T="FLOAT" default="0" value="0" storeChoices="0"/>
+        <ParamRange name="Master" T="DOUBLE" default="0.36928030848503113" value="0.3693">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Power Bias" T="DOUBLE" default="0.6842105388641357" value="0.6842">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamChoice name="Output" T="FLOAT" default="0" value="0" storeChoices="0"/>
+        <ParamChoice name="Polarity" T="FLOAT" default="0" value="0" storeChoices="0"/>
+      </Params>
+      <FFGLPlugin name="FFGLPlugin" uniqueId="VA01"/>
+    </RenderPass>
+  </RenderPass>
+</Preset>
