@@ -10,7 +10,7 @@
 > been driven through Arena's REST API: v0.1.1 loads in Arena 7.29, and its six presets
 > are listed, recalled exactly and drawn there as stills on a test picture, never watched
 > moving. On Windows v0.1.0 passed all nine of the fleet Arena gate's checks;
-> v0.1.1 on Windows: WINDOWS_PENDING. On macOS it's also loaded by
+> v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none. On macOS it's also loaded by
 > [oxbow](https://github.com/stoatworks-labs/oxbow), which is a proper FFGL host but isn't
 > Resolume. The numbers are under [Status](#status).
 
@@ -241,7 +241,7 @@ Mesa llvmpipe, no GPU, 2026-10-04): it loads from Extra Effects, registers as
 `SW Valve` / `VA01` / effect, all 30 host controls match the declaration (the two
 names at exactly 16 characters arrive whole), it renders, every control (and Resolume's own
 Opacity: 25) moves the picture, and Arena's log stays clean. Software rendering says
-nothing about a GPU or about speed. v0.1.1 on Windows: WINDOWS_PENDING. I haven't
+nothing about a GPU or about speed. v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none. I haven't
 tested how it looks on real footage at a show, how the controls read in Arena's
 inspector, or whether a 10 ms table solve is noticeable while you drag Bias. Koren's
 models are fits to published curves, good to a

@@ -147,7 +147,7 @@ the chain (`Chain.cpp`), the library GLSL (`Shaders.cpp`) or the parameter enum.
   the six presets listed and recalled exactly, a contact sheet of stills), plus the
   oxbow selftest; never watched in Arena's window. On Windows the fleet Arena gate
   passed v0.1.0 9/9 on win-lab (plugin-bench `arena/expect/valve.json`);
-  v0.1.1 on Windows: WINDOWS_PENDING. No OpenFX port.
+  v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none. No OpenFX port.
   The user guide is `docs/USER-GUIDE.md`; the PDF and the site page are
   generated from it by the website's `build_guides.py valve`.
 - Time-domain effects (Miller smear, coupling-capacitor blocking, supply sag, the

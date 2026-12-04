@@ -34,7 +34,7 @@ a push-pull pair of EL34s, 1.2 V of drive, resting at 0.3.*
 > picture, never watched moving. The fleet's own test host, `oxbow`, has run it for 120 frames.
 > On Windows, a build of v0.1.0 loads, registers and renders in Resolume Arena 7.27.1, with every
 > control matching what the plugin declares and every one of them moving the picture. That was
-> on software rendering, so it says nothing about a GPU. v0.1.1 on Windows: WINDOWS_PENDING.
+> on software rendering, so it says nothing about a GPU. v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none.
 > Try it on a spare layer before you put it in a show.
 >
 > This codebase was created with AI assistance, directed and reviewed by a human author.
@@ -361,7 +361,7 @@ buffer left on by the host no longer spoil or blank the picture.
   and its six presets are listed, recalled exactly and drawn as stills on a test picture; nobody
   has watched it moving in Arena's window. How the controls read in the inspector is untested,
   and the v0.1.1 fixes are proven by the harness, not in Resolume.
-  v0.1.1 on Windows: WINDOWS_PENDING.
+  v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none.
 - **Instantaneous valves only.** A real valve stage also smears a picture sideways (the Miller
   capacitance: a 12AX7 would lose most of a video signal's bandwidth and all of its colour), its
   coupling capacitors charge up after something bright (blocking), and its supply sags. None of
