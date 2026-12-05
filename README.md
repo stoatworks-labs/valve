@@ -30,15 +30,15 @@ resting at 0.3.</sub>
 
 ## Download
 
-**[v0.1.0](https://github.com/stoatworks-labs/valve/releases/tag/v0.1.0)** — prebuilt for macOS and Windows. Pick your platform:
+**[v0.1.1](https://github.com/stoatworks-labs/valve/releases/tag/v0.1.1)** — prebuilt for macOS and Windows. Pick your platform:
 
 <details>
 <summary><b>macOS</b> — Universal (Apple Silicon + Intel)</summary>
 
 | Build | Download | Size |
 | --- | --- | --- |
-| Universal (Apple Silicon + Intel) · .dmg disk image | [`valve-0.1.0-macos-universal.dmg`](https://github.com/stoatworks-labs/valve/releases/download/v0.1.0/valve-0.1.0-macos-universal.dmg) | 229 KB |
-| Universal (Apple Silicon + Intel) · .zip archive | [`valve-macos-universal.zip`](https://github.com/stoatworks-labs/valve/releases/latest/download/valve-macos-universal.zip) | 189 KB |
+| Universal (Apple Silicon + Intel) · .dmg disk image | [`valve-0.1.1-macos-universal.dmg`](https://github.com/stoatworks-labs/valve/releases/download/v0.1.1/valve-0.1.1-macos-universal.dmg) | 275 KB |
+| Universal (Apple Silicon + Intel) · .zip archive | [`valve-macos-universal.zip`](https://github.com/stoatworks-labs/valve/releases/latest/download/valve-macos-universal.zip) | 228 KB |
 
 </details>
 
@@ -47,8 +47,8 @@ resting at 0.3.</sub>
 
 | Build | Download | Size |
 | --- | --- | --- |
-| x64 · .exe installer | [`valve-0.1.0-windows-x86_64-setup.exe`](https://github.com/stoatworks-labs/valve/releases/download/v0.1.0/valve-0.1.0-windows-x86_64-setup.exe) | 226 KB |
-| x64 · .zip archive | [`valve-windows-x86_64.zip`](https://github.com/stoatworks-labs/valve/releases/latest/download/valve-windows-x86_64.zip) | 118 KB |
+| x64 · .exe installer | [`valve-0.1.1-windows-x86_64-setup.exe`](https://github.com/stoatworks-labs/valve/releases/download/v0.1.1/valve-0.1.1-windows-x86_64-setup.exe) | 272 KB |
+| x64 · .zip archive | [`valve-windows-x86_64.zip`](https://github.com/stoatworks-labs/valve/releases/latest/download/valve-windows-x86_64.zip) | 144 KB |
 
 </details>
 
